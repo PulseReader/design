@@ -1,0 +1,371 @@
+use std::collections::HashSet;
+
+use gpui::{
+    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div,
+    prelude::*, px,
+};
+use pulse_design::*;
+
+use crate::{
+    Go, Screen,
+    screens::{page, stack, theme_button},
+    store::{Store, UNMAPPED},
+};
+
+pub struct Home {
+    store: Entity<Store>,
+    find: Entity<TextInput>,
+    folded: HashSet<usize>,
+    creating: Option<Entity<ProjectForm>>,
+    asking: Option<Entity<ConfirmDialog>>,
+    undo: FocusHandle,
+    moving: Option<usize>,
+    _form: Option<Subscription>,
+    _subscriptions: [Subscription; 2],
+}
+
+impl EventEmitter<Go> for Home {}
+
+impl Home {
+    pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let hint = "Find a project, source or server";
+        let find = cx.new(|cx| {
+            TextInput::new(hint, window, cx)
+                .icon(IconName::Search)
+                .placeholder(hint)
+        });
+        let subscriptions = [
+            cx.subscribe(&find, |_, _, _, cx| cx.notify()),
+            cx.observe(&store, |_, _, cx| cx.notify()),
+        ];
+        Self {
+            store,
+            find,
+            folded: HashSet::new(),
+            creating: None,
+            asking: None,
+            undo: cx.focus_handle(),
+            moving: None,
+            _form: None,
+            _subscriptions: subscriptions,
+        }
+    }
+
+    fn close_forms(&mut self, cx: &mut Context<Self>) {
+        self.creating = None;
+        self.asking = None;
+        self.moving = None;
+        self._form = None;
+        cx.notify();
+    }
+
+    fn start_new(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_forms(cx);
+        let names = self.store.read(cx).names(None);
+        let form = cx.new(|cx| ProjectForm::new(names, window, cx));
+        self._form = Some(
+            cx.subscribe_in(&form, window, |this, _, event, window, cx| {
+                if let ProjectFormEvent::Submitted(name) = event {
+                    this.store
+                        .update(cx, |store, cx| store.create_project(name.clone(), cx));
+                    this.find.update(cx, |find, cx| find.set_text("", cx));
+                }
+                this.close_forms(cx);
+                window.blur(cx);
+            }),
+        );
+        self.creating = Some(form);
+    }
+
+    fn ask_to_remove(&mut self, id: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_forms(cx);
+        let store = self.store.read(cx);
+        let Some(source) = store.sources.iter().find(|s| s.id == id) else {
+            return;
+        };
+        let (name, place) = (source.name.clone(), source.place_name());
+        let project = store.name_of(source.project);
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Remove {name} from {project}?"),
+                format!("This removes the source on {place} and its filters from the project. The log files are not deleted."),
+                "Remove source",
+                window,
+                cx,
+            )
+        });
+        self._form = Some(cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
+            if *event == ConfirmDialogEvent::Confirmed {
+                this.store.update(cx, |store, cx| {
+                    store.change(
+                        format!("{name} on {place} was removed from {project}. Its files are untouched."),
+                        cx,
+                        |store| store.sources.retain(|s| s.id != id),
+                    )
+                });
+                window.focus(&this.undo, cx);
+            }
+            this.close_forms(cx);
+        }));
+        self.asking = Some(dialog);
+    }
+
+    fn on_project(&mut self, project: usize, event: ProjectEvent, cx: &mut Context<Self>) {
+        match event {
+            ProjectEvent::Fold { open: true } => _ = self.folded.remove(&project),
+            ProjectEvent::Fold { open: false } => _ = self.folded.insert(project),
+            ProjectEvent::Open => {
+                self.store
+                    .update(cx, |store, cx| store.open(project, None, cx));
+                cx.emit(Go(Screen::Viewer));
+            }
+            ProjectEvent::Settings => {
+                self.store
+                    .update(cx, |store, cx| store.use_project(project, cx));
+                cx.emit(Go(Screen::Settings));
+            }
+        }
+        cx.notify();
+    }
+
+    fn on_source(
+        &mut self,
+        id: usize,
+        event: &SourceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let store = self.store.read(cx);
+        let Some(source) = store.sources.iter().find(|s| s.id == id).cloned() else {
+            return;
+        };
+        let targets: Vec<_> = store
+            .projects
+            .iter()
+            .filter(|p| p.id != source.project)
+            .map(|p| (p.id, p.name.clone()))
+            .collect();
+        self.store.update(cx, |store, cx| match event {
+            SourceEvent::Select(on) => store
+                .sources
+                .iter_mut()
+                .filter(|s| s.id == id)
+                .for_each(|s| s.ticked = *on),
+            SourceEvent::Connect(on) => {
+                store
+                    .sources
+                    .iter_mut()
+                    .filter(|s| s.id == id)
+                    .for_each(|s| {
+                        s.live = *on;
+                        s.dropped = !on;
+                    })
+            }
+            SourceEvent::Open => store.open(source.project, Some(vec![id]), cx),
+            SourceEvent::MoveTo(ix) => {
+                if let Some((target, name)) = targets.get(*ix) {
+                    store.change(
+                        format!("{} was moved to {name}.", source.name),
+                        cx,
+                        |store| {
+                            store
+                                .sources
+                                .iter_mut()
+                                .filter(|s| s.id == id)
+                                .for_each(|s| s.project = *target)
+                        },
+                    );
+                }
+            }
+            SourceEvent::Move | SourceEvent::Remove => {}
+        });
+        match event {
+            SourceEvent::Open => cx.emit(Go(Screen::Viewer)),
+            SourceEvent::Move => {
+                let moving = (self.moving != Some(id)).then_some(id);
+                self.close_forms(cx);
+                self.moving = moving;
+            }
+            SourceEvent::MoveTo(_) => self.close_forms(cx),
+            SourceEvent::Remove => self.ask_to_remove(id, window, cx),
+            _ => {}
+        }
+        cx.notify();
+    }
+}
+
+impl Render for Home {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = cx.theme().clone();
+        let store = self.store.read(cx);
+        let find = self.find.read(cx).text().trim().to_lowercase();
+        let any = !store.is_blank();
+        let connected = store.sources.iter().filter(|s| s.live).count();
+        let summary = format!(
+            "{}, {connected} of {} connected",
+            count(store.projects.len(), "project"),
+            count(store.sources.len(), "source")
+        );
+        let picked: Vec<usize> = store
+            .sources
+            .iter()
+            .filter(|s| s.live && s.ticked)
+            .map(|s| s.id)
+            .collect();
+        let picked_project = store
+            .sources
+            .iter()
+            .find(|s| s.live && s.ticked)
+            .map(|s| s.project);
+
+        let mut sections = Vec::new();
+        for project in store.projects.iter().filter(|_| any) {
+            let matches = |text: &str| find.is_empty() || text.to_lowercase().contains(&find);
+            let all: Vec<_> = store.sources_of(project.id).collect();
+            let seen: Vec<_> = all
+                .iter()
+                .filter(|s| matches(&format!("{} {} {}", s.name, s.place_name(), project.name)))
+                .collect();
+            if !matches(&project.name) && seen.is_empty() {
+                continue;
+            }
+            let id = project.id;
+            let up = all.iter().filter(|s| s.live).count();
+            let open = !find.is_empty() || !self.folded.contains(&id);
+            let status = if all.is_empty() {
+                "Empty".to_string()
+            } else {
+                format!("{}, {up} connected", count(all.len(), "source"))
+            };
+            let targets: Vec<SharedString> = store.names(Some(id));
+            sections.push(
+                stack(0.)
+                    .child(
+                        ProjectHeading::new(format!("project-{id}"), project.name.clone(), status)
+                            .open(open)
+                            .settings(id != UNMAPPED)
+                            .can_open(up > 0)
+                            .on_event(cx.listener(move |this, event: &ProjectEvent, _, cx| this.on_project(id, *event, cx))),
+                    )
+                    .when(open && all.is_empty(), |this| {
+                        this.child(
+                            div()
+                                .py(px(14.))
+                                .pl(px(24.))
+                                .text_color(t.muted)
+                                .child(if id == UNMAPPED {
+                                    "No sources here. When you delete a project, its sources move here."
+                                } else {
+                                    "No sources yet. Use Add source at the top, or move one here from another project."
+                                }),
+                        )
+                    })
+                    .when(open, |this| {
+                        this.children(seen.into_iter().map(|source| {
+                            let source_id = source.id;
+                            SourceRow::new(
+                                format!("source-{source_id}"),
+                                source.name.clone(),
+                                format!("{}, {}", count(source.files, "file"), source.format),
+                            )
+                            .place(source.place_name(), source.status(), source.live)
+                            .remote(source.place > 0)
+                            .selected(source.ticked)
+                            .can_move(!targets.is_empty())
+                            .when(self.moving == Some(source_id), |this| this.moving(targets.clone()))
+                            .filters(source.filters.clone())
+                            .on_event(cx.listener(move |this, event: &SourceEvent, window, cx| this.on_source(source_id, event, window, cx)))
+                        }))
+                    }),
+            );
+        }
+        let none = any && sections.is_empty();
+        let undo = store.undo_text();
+        let go =
+            |screen: Screen| cx.listener(move |_, _: &gpui::ClickEvent, _, cx| cx.emit(Go(screen)));
+
+        page(cx)
+            .child(
+                Header::new("PulseReader")
+                    .leading(Logo::new())
+                    .child(Button::new("states", "Problems").quiet().on_click(go(Screen::States)))
+                    .child(theme_button(cx))
+                    .when(any, |this| this.child(Button::new("add", "Add source").icon(IconName::Plus).primary().on_click(go(Screen::Connect)))),
+            )
+            .child(
+                div().id("page").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().items_center().child(
+                    stack(22.)
+                        .w_full()
+                        .max_w(px(1280.))
+                        .px(px(48.))
+                        .py(px(32.))
+                        .when(any, |this| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .items_end()
+                                    .gap(px(14.))
+                                    .child(div().flex_1().child(PageTitle::new("Your sources").about(summary)))
+                                    .child(div().w(px(280.)).child(self.find.clone()))
+                                    .child(
+                                        Button::new("new", "New project")
+                                            .icon(IconName::Plus)
+                                            .size(ButtonSize::Medium)
+                                            .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
+                                    )
+                                    .child(match picked_project {
+                                        None => div().py(px(8.)).text_color(t.muted).child("Tick sources to open them together").into_any_element(),
+                                        Some(project) => {
+                                            let label = if picked.len() == 1 { "Open 1 source".to_string() } else { format!("Open {} together", picked.len()) };
+                                            Button::new("open", label)
+                                                .primary()
+                                                .size(ButtonSize::Medium)
+                                                .on_click(cx.listener(move |this, _, _, cx| {
+                                                    this.store.update(cx, |store, cx| store.open(project, Some(picked.clone()), cx));
+                                                    cx.emit(Go(Screen::Viewer));
+                                                }))
+                                                .into_any_element()
+                                        }
+                                    }),
+                            )
+                        })
+                        .children(self.creating.clone())
+                        .when_some(undo, |this, text| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(14.))
+                                    .px(px(14.))
+                                    .py(px(8.))
+                                    .bg(t.band)
+                                    .rounded(px(6.))
+                                    .child(text)
+                                    .child(Button::new("undo", "Undo").link().focus_handle(&self.undo).on_click(cx.listener(|this, _, _, cx| {
+                                        this.store.update(cx, |store, cx| store.undo(cx))
+                                    }))),
+                            )
+                        })
+                        .children(sections)
+                        .when(none, |this| {
+                            this.child(format!("No project, source or server has “{}” in its name.", self.find.read(cx).text()))
+                        })
+                        .when(!any && self.creating.is_none(), |this| {
+                            this.child(PageTitle::new("Create a project to start").about(
+                                "A project keeps related logs together, with its own formats and levels. Add files from this computer or a server to it.",
+                            ))
+                            .child(
+                                div().flex().child(
+                                    Button::new("first", "New project")
+                                        .icon(IconName::Plus)
+                                        .primary()
+                                        .size(ButtonSize::Medium)
+                                        .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
+                                ),
+                            )
+                        }),
+                ),
+            )
+            .children(self.asking.clone())
+    }
+}

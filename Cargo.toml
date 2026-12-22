@@ -1,0 +1,15 @@
+[package]
+name = "pulse_design"
+version = "0.1.0"
+edition = "2024"
+description = "GPUI components for the PulseReader log viewer"
+publish = false
+
+[dependencies]
+gpui = "0.3.0"
+unicode-segmentation = "1"
+
+[dev-dependencies]
+gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland"] }
+regex = "1"
+serde_json = "1"
