@@ -19,6 +19,8 @@ pub enum IconName {
     Trash,
     Copy,
     Help,
+    Computer,
+    Server,
 }
 
 impl IconName {
@@ -63,6 +65,12 @@ impl IconName {
             ),
             Self::Help => icon!(
                 r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.8c0 1.3-1.8 1.6-1.8 2.8M8 11.6v.1"/></g>"#
+            ),
+            Self::Computer => icon!(
+                r#"<g transform="scale(.8)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 4h13v9h-13zM1.5 16h17"/></g>"#
+            ),
+            Self::Server => icon!(
+                r#"<g transform="scale(.8)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h14v5.5H3zM3 11h14v5.5H3zM6 6.25h.01M6 13.75h.01M10 6.25h4M10 13.75h4"/></g>"#
             ),
             Self::Trash => icon!(
                 r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M6 4V2h4v2M3.5 4l.7 10h7.6l.7-10M6.6 7v4.2M9.4 7v4.2"/></g>"#

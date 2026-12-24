@@ -6719,5 +6719,21 @@ dependencies = [
 ]
 
 [[patch.unused]]
+name = "pulse_parsers"
+version = "0.1.0"
+
+[[patch.unused]]
 name = "pulse_core"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "pulse_engine"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "pulse_sources"
+version = "0.1.0"
+
+[[patch.unused]]
+name = "pulse_ssh"
 version = "0.1.0"

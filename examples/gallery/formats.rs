@@ -74,7 +74,7 @@ const FORMATS: [Format; 7] = [
     },
     Format {
         name: "Custom pattern",
-        about: "Describe your own format once, then use it for any source.",
+        about: "Describe your own format once, then use it for any log.",
         sample: "2026-12-22 14:10:47,118 [worker-3] WARN queue depth above limit",
         parser: Parser::Custom,
     },
@@ -346,12 +346,12 @@ impl Settings {
     fn render_gone(&self, gone: &Gone, cx: &mut Context<Self>) -> gpui::Div {
         let home = self.store.read(cx).home_name();
         let note = match gone.sources {
-            0 => "It had no sources to move.".to_string(),
+            0 => "It had no logs to move.".to_string(),
             1 => format!(
-                "Its source is now in {home}, with the same filters. The log files are untouched."
+                "Its log is now in {home}, with the same filters. The log files are untouched."
             ),
             n => format!(
-                "Its {n} sources are now in {home}, with the same filters. The log files are untouched."
+                "Its {n} logs are now in {home}, with the same filters. The log files are untouched."
             ),
         };
         stack(12.)
@@ -461,7 +461,7 @@ impl Render for Settings {
         } else if section == Section::Levels {
             stack(24.)
                 .child(PageTitle::new("Log levels").about(
-                    "Every source in this project uses these levels. A higher number is more severe. When a log uses a number that isn’t listed, the line takes the closest level below it.",
+                    "Every log in this project uses these levels. A higher number is more severe. When a log uses a number that isn’t listed, the line takes the closest level below it.",
                 ))
                 .child(self.editor.clone())
         } else {
@@ -561,7 +561,7 @@ impl Render for Settings {
                                             .on_select(cx.listener(move |this, _: &(), _, cx| this.pick(ix, cx)))
                                     }))
                                     .child(div().mt(px(10.)).mx(px(12.)).text_size(px(13.)).text_color(t.muted).child(
-                                        "Each file’s first lines are tested against these formats, top to bottom. The first one that fits is used, and you can change it for any source in this project.",
+                                        "Each file’s first lines are tested against these formats, top to bottom. The first one that fits is used, and you can change it for any log in this project.",
                                     ))
                                     .child(rule())
                                     .child(title("Levels"))

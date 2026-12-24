@@ -264,6 +264,25 @@ impl RenderOnce for ColumnEdge {
     }
 }
 
+pub(crate) fn measure_height(
+    known: Pixels,
+    f: impl FnOnce(Pixels, &mut Window, &mut App) + 'static,
+) -> impl IntoElement {
+    canvas(
+        move |bounds, window, cx| {
+            let height = bounds.size.height;
+            if height != known {
+                window.defer(cx, move |window, cx| f(height, window, cx));
+            }
+        },
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .top_0()
+    .left_0()
+    .size_full()
+}
+
 pub(crate) fn measure_width(
     known: Pixels,
     f: impl FnOnce(Pixels, &mut Window, &mut App) + 'static,

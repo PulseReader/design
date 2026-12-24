@@ -90,8 +90,8 @@ Elements are built fresh in `render`, take `on_…` handlers, and leave the stat
 | For | Elements | Entities |
 |---|---|---|
 | Any screen | `AppFrame`, `Header` (with tabs), `StatusBar`, `PageTitle`, `Field`, `Button`, `IconButton`, `Checkbox`, `Radio`, `Select`, `Icon`, `Logo`, `Scrollbar`, `Splitter` | `TextInput` |
-| Viewer | `Sidebar`, `SourceTree`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `ZoneSwitch`, `Timeline`, `LogTable` |
-| Your sources | `ProjectHeading`, `SourceRow`, `Chip` | `ProjectForm`, `ConfirmDialog`, `FeedbackDialog` |
+| Viewer | `Sidebar`, `SourceTree`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `SurroundingsBar`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `ZoneSwitch`, `Timeline`, `LogTable` |
+| Your sources | `ProjectHeading`, `SourceHeading`, `LogEntry`, `Chip` | `ProjectForm`, `ConfirmDialog`, `FeedbackDialog` |
 | Add source | `Select::field` with a New project command, `side_panel`, `NavItem`, `Message`, `CodeBox` | `ProjectForm` |
 | Choose logs | `FileSetTable` | |
 | Project settings | `FormatSample`, `FieldTable` | `ProjectDetails`, `LevelEditor`, `ColorPicker` |
@@ -111,7 +111,8 @@ Your app also keeps things between runs. The gallery only holds them in memory.
 - **Searches:** store `SearchBar::history` when `SearchBarEvent::HistoryChanged` arrives, and give it back with `set_history` at startup.
 - **Time zone:** when `ZoneSwitchEvent::Changed` arrives, pass its `Clock` to `set_clock` on `TimeRange`, `Timeline` and `LogTable`, and to `DetailPanel::new`. Store the choice and give it back to `ZoneSwitch::new`. `Clock::LOCAL` follows this computer's time zone, including summer time.
 - **Panel and column sizes:** `Sidebar` and `DetailPanel` report the width they were dragged to, and you pass it back in. For the log's columns, store `LogTable::columns` when `LogTableEvent::ColumnsResized` arrives, and give it back with `set_columns`.
-- **Projects and sources:** the components draw them and report what was clicked. The design keeps one project, UnMapped, that can't be deleted and takes in the sources of deleted projects; `store.rs` shows how. Ask with a `ConfirmDialog` when `SourceEvent::Remove` arrives.
+- **Projects and sources:** the components draw them and report what was clicked. The design keeps one project, UnMapped, that can't be deleted and takes in the sources of deleted projects; `store.rs` shows how. Ask with a `ConfirmDialog` when `LogEvent::Remove` or `SourceEvent::Remove` arrives.
+- **Connections:** a project holds sources, and a source holds logs. A source is this computer or one server, and connects or disconnects as a whole. `SourceHeading` also folds its logs away and asks to be removed: `SourceEvent::Remove` means every log of that source in that project. When `SourceEvent::Connect` arrives, act on every log of that source, and give `SourceHeading` and each of its `LogEntry`s the same `LinkState`.
 - **Feedback:** `FeedbackDialog` collects a bug report or a request for help; it sends nothing. Create the GitHub issue when `FeedbackDialogEvent::Submitted` arrives, with `FeedbackKind::label` as its label, and add version and system details only if `include_details` is on. `Cancelled` carries the draft, so you can open the dialog with it next time.
 
 `TextInput::rows(5)` makes a text box that wraps and takes several lines. Enter adds a line there instead of submitting.

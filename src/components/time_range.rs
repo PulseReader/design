@@ -129,7 +129,10 @@ impl TimeRange {
         self.selection
     }
 
-    pub fn set_selection(&mut self, selection: Selection, cx: &mut Context<Self>) {
+    pub fn set_selection(&mut self, mut selection: Selection, cx: &mut Context<Self>) {
+        if selection.from <= 0 {
+            selection.from = self.start;
+        }
         if self.selection != selection {
             self.selection = selection;
             self.quick = None;
@@ -149,11 +152,12 @@ impl TimeRange {
     }
 
     pub fn set_span(&mut self, start: Millis, now: Millis) {
-        self.start = start;
-        self.now = now;
-        if self.quick == Some(Quick::Everything) || self.selection.from <= 0 {
+        let whole = self.selection.from <= 0 || self.selection.from == self.start;
+        if whole || self.quick == Some(Quick::Everything) {
             self.selection.from = start;
         }
+        self.start = start;
+        self.now = now;
     }
 
     fn summary(&self) -> String {

@@ -11,6 +11,7 @@ use crate::ActiveTheme;
 pub struct Place {
     pub name: SharedString,
     pub status: SharedString,
+    pub down: bool,
     pub sources: Vec<Source>,
 }
 
@@ -66,7 +67,7 @@ impl SourceTree {
 impl RenderOnce for SourceTree {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let mono = cx.theme().mono_font.clone();
-        let muted = cx.theme().muted;
+        let (muted, warn) = (cx.theme().muted, cx.theme().warn);
         column()
             .id("source-tree")
             .size_full()
@@ -88,7 +89,13 @@ impl RenderOnce for SourceTree {
                                     .truncate()
                                     .child(place.name),
                             )
-                            .child(note(place.status, cx).text_size(px(12.)).truncate()),
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .text_color(if place.down { warn } else { muted })
+                                    .truncate()
+                                    .child(place.status),
+                            ),
                     )
                     .child(div().flex().flex_col().gap(px(10.)).children(
                         place.sources.into_iter().map(|source| {

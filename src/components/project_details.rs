@@ -124,8 +124,8 @@ impl Render for ProjectDetails {
                 .children(button.map(|button| button.size(ButtonSize::Medium)))
         };
         let about = match self.info.sources {
-            0 => "This project has no sources yet.".to_string(),
-            n => format!("This project has {}.", count(n, "source")),
+            0 => "This project has no logs yet.".to_string(),
+            n => format!("This project has {}.", count(n, "log")),
         };
         let delete_about = match &self.info.home {
             Some(home) => format!(

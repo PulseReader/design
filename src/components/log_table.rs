@@ -1,12 +1,14 @@
 use std::{ops::Range, rc::Rc};
 
 use gpui::{
-    App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle, KeyBinding,
-    ListHorizontalSizingBehavior, Pixels, Role, ScrollEvent, ScrollStrategy, SharedString,
-    StyledText, UniformListScrollHandle, Window, actions, div, point, prelude::*, px, uniform_list,
+    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
+    KeyBinding, Pixels, Role, ScrollEvent, SharedString, StyledText, Window, actions, div,
+    prelude::*, px,
 };
 
-use super::{ColumnEdge, Icon, IconName, LevelBadge, Scrollbar, column, measure_width, row};
+use super::{
+    ColumnEdge, Icon, IconName, LevelBadge, Scrollbar, column, measure_height, measure_width, row,
+};
 use crate::{ActiveTheme, Clock, LevelSet, MINUTE, Millis, Severity, Theme};
 
 actions!(
@@ -82,8 +84,7 @@ pub enum LogTableEvent {
     ColumnsResized,
     FollowStopped,
     ReachedTop,
-    NearTop,
-    NearBottom,
+    Needs(usize),
 }
 
 type Highlighter = Rc<dyn Fn(&str) -> Vec<Range<usize>>>;
@@ -92,10 +93,17 @@ pub struct LogTable {
     rows: Vec<LogRow>,
     bands: Vec<bool>,
     minute: Option<Millis>,
+    start: usize,
+    total: usize,
+    top: f64,
+    left: Pixels,
+    height: Pixels,
+    asked: bool,
+    dated: bool,
+    revealing: bool,
     selected: Option<u128>,
     held: Option<Rc<LogLine>>,
     last: Option<u128>,
-    near: (bool, bool),
     columns: Option<LogColumns>,
     width: Pixels,
     full_width: Pixels,
@@ -103,7 +111,6 @@ pub struct LogTable {
     following: bool,
     clock: Clock,
     highlighter: Option<Highlighter>,
-    scroll: UniformListScrollHandle,
     focus_handle: FocusHandle,
 }
 
@@ -115,10 +122,17 @@ impl LogTable {
             rows: Vec::new(),
             bands: Vec::new(),
             minute: None,
+            start: 0,
+            total: 0,
+            top: 0.,
+            left: px(0.),
+            height: px(0.),
+            asked: false,
+            dated: false,
+            revealing: false,
             selected: None,
             held: None,
             last: None,
-            near: (false, false),
             columns: None,
             width: px(0.),
             full_width: px(0.),
@@ -126,7 +140,6 @@ impl LogTable {
             following: false,
             clock,
             highlighter: None,
-            scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
         }
     }
@@ -137,102 +150,109 @@ impl LogTable {
     }
 
     pub fn set_rows(&mut self, rows: Vec<LogRow>, cx: &mut Context<Self>) {
+        self.show(0, rows.len(), rows, cx);
+    }
+
+    pub fn show(&mut self, start: usize, total: usize, rows: Vec<LogRow>, cx: &mut Context<Self>) {
         let anchor = self.anchor();
+        let band = anchor.and_then(|(id, _)| self.band_of(id));
         self.rows.clear();
         self.bands.clear();
         self.minute = None;
+        self.start = start;
+        self.total = total.max(start + rows.len());
+        self.asked = false;
         self.push(rows);
-        match anchor {
-            Some((id, height)) => self.place(id, height),
-            None => {
-                if let Some(ix) = self.selected.and_then(|id| self.position(id)) {
-                    self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
-                }
-            }
+        if total == 0 {
+            self.top = 0.;
+            self.dated = false;
         }
+        if let Some((id, offset)) = anchor {
+            if let Some(ix) = self.anchored(id) {
+                self.top = (self.start + ix) as f64 - offset;
+            }
+            if band.is_some_and(|band| self.band_of(id).is_some_and(|now| now != band)) {
+                self.bands.iter_mut().for_each(|band| *band = !*band);
+            }
+        } else if self.revealing
+            && let Some(ix) = self.selected.and_then(|id| self.position(id))
+        {
+            self.center(self.start + ix);
+        }
+        self.revealing = false;
         self.settle(cx);
     }
 
-    fn anchor(&self) -> Option<(u128, Pixels)> {
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let top = -handle.offset().y;
-        let height = handle.bounds().size.height;
-        let first = (top / self.row_height()).max(0.) as usize;
-        let count = (height / self.row_height()).ceil() as usize + 1;
+    pub fn set_extent(&mut self, start: usize, total: usize, cx: &mut Context<Self>) {
+        self.start = start;
+        self.total = total.max(start + self.rows.len());
+        self.asked = false;
+        self.settle(cx);
+    }
+
+    fn band_of(&self, id: u128) -> Option<bool> {
+        self.position(id).map(|ix| self.bands[ix])
+    }
+
+    fn anchored(&self, id: u128) -> Option<usize> {
+        if let Some(ix) = self.position(id) {
+            return Some(ix);
+        }
+        let first = self.lines().next()?.id;
+        if first > id {
+            return None;
+        }
+        self.rows
+            .iter()
+            .position(|row| matches!(row, LogRow::Line(line) if line.id > id))
+    }
+
+    fn on_screen(&self) -> Range<usize> {
+        let first = (self.top.floor() as usize).saturating_sub(self.start);
+        let end = (self.top + self.visible()).ceil() as usize;
+        let end = end.saturating_sub(self.start).min(self.rows.len());
+        first.min(end)..end
+    }
+
+    fn anchor(&self) -> Option<(u128, f64)> {
         let on_screen = || {
-            self.rows
-                .iter()
-                .enumerate()
-                .skip(first)
-                .take(count)
-                .filter_map(|(ix, row)| match row {
-                    LogRow::Line(line) => Some((line.id, self.row_height() * ix as f32 - top)),
-                    LogRow::Marker(_) => None,
-                })
+            self.on_screen().filter_map(|ix| match &self.rows[ix] {
+                LogRow::Line(line) => Some((line.id, (self.start + ix) as f64 - self.top)),
+                LogRow::Marker(_) => None,
+            })
         };
         on_screen()
             .find(|(id, _)| self.selected == Some(*id))
             .or_else(|| on_screen().next())
     }
 
-    fn place(&self, id: u128, height: Pixels) {
-        let ix = self
-            .rows
-            .iter()
-            .position(|row| matches!(row, LogRow::Line(line) if line.id >= id))
-            .unwrap_or(self.rows.len().saturating_sub(1));
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let room = self.row_height() * self.rows.len() as f32 - handle.bounds().size.height;
-        let top = (self.row_height() * ix as f32 - height)
-            .min(room)
-            .max(px(0.));
-        handle.set_offset(point(handle.offset().x, -top));
+    pub fn top_line(&self) -> Option<u128> {
+        self.anchor().map(|(id, _)| id)
     }
 
-    pub fn append(&mut self, rows: Vec<LogRow>, cx: &mut Context<Self>) {
-        self.push(rows);
-        self.settle(cx);
+    fn visible(&self) -> f64 {
+        f64::from(self.height / self.row_height())
     }
 
-    pub fn drop_first(&mut self, count: usize, cx: &mut Context<Self>) {
-        let count = count.min(self.rows.len());
-        if count == 0 {
-            return;
+    fn lowest(&self) -> f64 {
+        (self.total as f64 - self.visible()).max(0.)
+    }
+
+    fn set_top(&mut self, top: f64) {
+        self.top = top.clamp(0., self.lowest());
+    }
+
+    fn center(&mut self, row: usize) {
+        self.set_top(row as f64 + 0.5 - self.visible() / 2.);
+    }
+
+    fn keep_in_view(&mut self, row: usize) {
+        let row = row as f64;
+        if row < self.top {
+            self.set_top(row);
+        } else if row + 1. > self.top + self.visible() {
+            self.set_top(row + 1. - self.visible());
         }
-        self.rows.drain(..count);
-        self.bands.drain(..count);
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let offset = handle.offset();
-        let y = (offset.y + self.row_height() * count as f32).min(px(0.));
-        handle.set_offset(point(offset.x, y));
-        self.settle(cx);
-    }
-
-    pub fn drop_last(&mut self, count: usize, cx: &mut Context<Self>) {
-        let keep = self.rows.len().saturating_sub(count);
-        if keep == self.rows.len() {
-            return;
-        }
-        self.rows.truncate(keep);
-        self.bands.truncate(keep);
-        self.minute = self.rows.iter().rev().find_map(|row| match row {
-            LogRow::Line(line) => Some(line.at.div_euclid(MINUTE)),
-            LogRow::Marker(_) => None,
-        });
-        self.near = (false, false);
-        self.settle(cx);
-    }
-
-    pub fn prepend(&mut self, mut rows: Vec<LogRow>, cx: &mut Context<Self>) {
-        let added = rows.len();
-        rows.append(&mut self.rows);
-        self.bands.clear();
-        self.minute = None;
-        self.push(rows);
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let offset = handle.offset();
-        handle.set_offset(point(offset.x, offset.y - self.row_height() * added as f32));
-        self.settle(cx);
     }
 
     fn push(&mut self, rows: Vec<LogRow>) {
@@ -248,38 +268,39 @@ impl LogTable {
             self.bands.push(band);
         }
         self.rows.extend(rows);
-        self.near = (false, false);
     }
 
     fn watch_edges(&mut self, cx: &mut Context<Self>) {
-        let state = self.scroll.0.borrow();
-        if state.deferred_scroll_to_item.is_some() {
+        if self.asked || self.rows.is_empty() || self.height <= px(0.) {
             return;
         }
-        let handle = state.base_handle.clone();
-        drop(state);
-        let height = handle.bounds().size.height;
-        if self.following || self.rows.is_empty() || height <= px(0.) {
-            return;
+        let end = self.start + self.rows.len();
+        let margin = (self.rows.len() / 4).min(500);
+        let first = self.top.floor() as usize;
+        let last = first + self.visible().ceil() as usize;
+        let above = self.start > 0 && first < self.start + margin;
+        let below = end < self.total && last + margin > end;
+        if above || below {
+            self.asked = true;
+            cx.emit(LogTableEvent::Needs(first + (last - first) / 2));
         }
-        let top = -handle.offset().y;
-        let reach = self.row_height() * NEAR as f32;
-        let below = self.row_height() * self.rows.len() as f32 - top - height;
-        let near = (top < reach, below < reach);
-        if near.0 && !self.near.0 {
-            cx.emit(LogTableEvent::NearTop);
-        }
-        if near.1 && !self.near.1 {
-            cx.emit(LogTableEvent::NearBottom);
-        }
-        self.near = near;
     }
 
     fn settle(&mut self, cx: &mut Context<Self>) {
-        if self.following {
-            self.scroll.scroll_to_bottom();
+        if self.height > px(0.) {
+            let top = if self.following {
+                self.lowest()
+            } else {
+                self.top
+            };
+            self.set_top(top);
         }
         cx.notify();
+    }
+
+    fn set_height(&mut self, height: Pixels, cx: &mut Context<Self>) {
+        self.height = height;
+        self.settle(cx);
     }
 
     pub fn rows(&self) -> &[LogRow] {
@@ -329,8 +350,9 @@ impl LogTable {
 
     pub fn reveal(&mut self, id: u128, cx: &mut Context<Self>) {
         if let Some(ix) = self.position(id) {
-            self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
             self.select(id, cx);
+            self.center(self.start + ix);
+            self.revealing = self.height <= px(0.);
         }
     }
 
@@ -386,22 +408,19 @@ impl LogTable {
             return;
         }
         self.columns = Some(new);
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let over = self.content_width(new) - self.width;
-        let x = if column == 3 && new.message > start.message {
-            -over
+        let over = (self.content_width(new) - self.width).max(px(0.));
+        self.left = if column == 3 && new.message > start.message {
+            over
         } else {
-            handle.offset().x.max(-over)
+            self.left.min(over)
         };
-        handle.set_offset(point(x, handle.offset().y));
         cx.emit(LogTableEvent::ColumnsResized);
         cx.notify();
     }
 
     fn reset_columns(&mut self, cx: &mut Context<Self>) {
         self.columns = None;
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        handle.set_offset(point(px(0.), handle.offset().y));
+        self.left = px(0.);
         cx.emit(LogTableEvent::ColumnsResized);
         cx.notify();
     }
@@ -428,19 +447,9 @@ impl LogTable {
     }
 
     fn set_width(&mut self, width: Pixels, small_window: bool, cx: &mut Context<Self>) {
-        let anchor = self.anchor();
-        let before = self.row_height();
         self.width = width;
         self.small_window = small_window;
-        if self.row_height() != before {
-            if let Some((id, height)) = anchor {
-                self.place(id, height);
-            }
-            if self.following {
-                self.scroll.scroll_to_bottom();
-            }
-        }
-        cx.notify();
+        self.settle(cx);
     }
 
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
@@ -449,9 +458,7 @@ impl LogTable {
             Some(ix) => (ix as isize).saturating_add(by),
             None => match self.last.and_then(|id| self.position(id)) {
                 Some(ix) => (ix as isize).saturating_add(by),
-                None => {
-                    (-self.scroll.0.borrow().base_handle.offset().y / self.row_height()) as isize
-                }
+                None => self.on_screen().start as isize,
             },
         };
         let mut ix = start.clamp(0, last.max(0));
@@ -459,36 +466,54 @@ impl LogTable {
         while let Some(row) = usize::try_from(ix).ok().and_then(|ix| self.rows.get(ix)) {
             if let LogRow::Line(line) = row {
                 let id = line.id;
-                self.scroll
-                    .scroll_to_item(ix as usize, ScrollStrategy::Nearest);
+                self.keep_in_view(self.start + ix as usize);
                 return self.select(id, cx);
             }
             ix += direction;
         }
     }
 
+    fn jump(&mut self, latest: bool, cx: &mut Context<Self>) {
+        let held = if latest {
+            self.start + self.rows.len() >= self.total
+        } else {
+            self.start == 0
+        };
+        if held {
+            let all = self.rows.len() as isize;
+            return self.step(if latest { all } else { -all }, cx);
+        }
+        self.stop_following(cx);
+        self.deselect(cx);
+        self.last = None;
+        self.set_top(if latest { self.lowest() } else { 0. });
+        cx.notify();
+    }
+
     fn page(&self) -> isize {
-        let height = self.scroll.0.borrow().base_handle.bounds().size.height;
-        ((height / self.row_height()) as isize - 1).max(1)
+        (self.visible() as isize - 1).max(1)
     }
 
     fn scrolled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(window.line_height()).y;
-        let handle = self.scroll.0.borrow().base_handle.clone();
-        let ended = -handle.offset().y >= handle.max_offset().y - px(1.);
-        if delta >= px(0.) || !ended {
+        let delta = event.delta.pixel_delta(window.line_height());
+        let height = self.row_height();
+        self.set_top(self.top - f64::from(delta.y / height));
+        self.left = (self.left - delta.x).max(px(0.));
+        let ended = self.top >= self.lowest() - 0.05;
+        if delta.y >= px(0.) || !ended {
             cx.stop_propagation();
         }
-        if delta > px(0.) {
+        if delta.y > px(0.) {
             self.stop_following(cx);
-            if self.scroll.0.borrow().base_handle.offset().y >= px(0.) {
+            if self.top <= 0. {
                 cx.emit(LogTableEvent::ReachedTop);
             }
-            cx.notify();
         }
+        cx.notify();
     }
 
     fn dragged(&mut self, part: f32, cx: &mut Context<Self>) {
+        self.set_top(self.lowest() * f64::from(part));
         if part < 1. {
             self.stop_following(cx);
         }
@@ -654,7 +679,6 @@ pub(super) fn clip(text: &str, most: usize) -> &str {
 const LEVEL: Pixels = px(78.);
 const SOURCE: Pixels = px(136.);
 const EDGE: Pixels = px(14.);
-const NEAR: usize = 1_000;
 const NARROW: Pixels = px(760.);
 const SMALL_WINDOW: Pixels = px(1000.);
 const LEAST: Pixels = px(1060.);
@@ -712,7 +736,7 @@ impl Render for LogTable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.watch_edges(cx);
         let t = cx.theme().clone();
-        let dated = match (
+        let spans_days = match (
             self.lines().next(),
             self.rows.iter().rev().find_map(|row| match row {
                 LogRow::Line(line) => Some(line),
@@ -724,7 +748,8 @@ impl Render for LogTable {
             }
             _ => false,
         };
-        let handle = self.scroll.0.borrow().base_handle.clone();
+        self.dated |= spans_days;
+        let dated = self.dated;
         let narrow = self.is_narrow();
         let columns = match self.columns {
             Some(columns) if !narrow => columns,
@@ -735,6 +760,48 @@ impl Render for LogTable {
             ..columns
         };
         let scrolls = !narrow && drawn.total() > self.width && self.width > px(0.);
+        let content = drawn.total() + EDGE + Scrollbar::WIDTH;
+        let over = if scrolls {
+            content - self.width
+        } else {
+            px(0.)
+        };
+        self.left = self.left.min(over);
+        let left = self.left;
+        let height = self.row_height();
+        let first = self.top.floor() as usize;
+        let last = (first + self.visible().ceil() as usize + 1).min(self.total);
+        let mut drawn_rows: Vec<AnyElement> = Vec::new();
+        for row in first..last {
+            let held = row
+                .checked_sub(self.start)
+                .filter(|ix| *ix < self.rows.len())
+                .map(|ix| self.render_row(ix, dated, drawn, &t, cx));
+            let place = div()
+                .absolute()
+                .top(height * (row as f64 - self.top) as f32)
+                .left(-left)
+                .h(height)
+                .map(|place| {
+                    if scrolls {
+                        place.w(content)
+                    } else {
+                        place.right_0()
+                    }
+                })
+                .children(held);
+            drawn_rows.push(place.into_any_element());
+        }
+        let at = if self.lowest() > 0. {
+            (self.top / self.lowest()) as f32
+        } else {
+            0.
+        };
+        let shown = if self.height > px(0.) && self.total > 0 {
+            (self.visible() / self.total as f64) as f32
+        } else {
+            1.
+        };
         let this = cx.entity();
         let heading = |ix: usize, name: &'static str, width: Pixels| {
             let (resize, reset) = (this.clone(), this.clone());
@@ -767,12 +834,8 @@ impl Render for LogTable {
             .on_action(cx.listener(|this, _: &SelectPrevious, _, cx| this.step(-1, cx)))
             .on_action(cx.listener(|this, _: &PageDown, _, cx| this.step(this.page(), cx)))
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.step(-this.page(), cx)))
-            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| {
-                this.step(-(this.rows.len() as isize), cx)
-            }))
-            .on_action(
-                cx.listener(|this, _: &SelectLast, _, cx| this.step(this.rows.len() as isize, cx)),
-            )
+            .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.jump(false, cx)))
+            .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.jump(true, cx)))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| {
                 if this.selected.is_some() {
                     this.deselect(cx);
@@ -807,11 +870,11 @@ impl Render for LogTable {
                         .child(
                             row()
                                 .h_full()
-                                .ml(if scrolls { handle.offset().x } else { px(0.) })
+                                .ml(-left)
                                 .pl(EDGE)
                                 .child(heading(0, "Time", drawn.time))
                                 .child(heading(1, "Level", drawn.level))
-                                .child(heading(2, "Source", drawn.source))
+                                .child(heading(2, "Log", drawn.source))
                                 .child(heading(3, "Message", drawn.message)),
                         ),
                 )
@@ -824,38 +887,35 @@ impl Render for LogTable {
                     .font_family(t.mono_font.clone())
                     .text_size(px(12.5))
                     .line_height(ROW)
+                    .overflow_hidden()
                     .on_scroll(cx.listener(Self::scrolled))
-                    .child(
-                        uniform_list(
-                            "rows",
-                            self.rows.len(),
-                            cx.processor(move |this, range: Range<usize>, _, cx| {
-                                let t = cx.theme().clone();
-                                range
-                                    .map(|ix| this.render_row(ix, dated, drawn, &t, cx))
-                                    .collect::<Vec<_>>()
-                            }),
-                        )
-                        .with_horizontal_sizing_behavior(if scrolls {
-                            ListHorizontalSizingBehavior::Unconstrained
-                        } else {
-                            ListHorizontalSizingBehavior::FitList
+                    .child({
+                        let this = cx.entity();
+                        measure_height(self.height, move |height, _, cx| {
+                            this.update(cx, |this, cx| this.set_height(height, cx))
                         })
-                        .track_scroll(&self.scroll)
-                        .size_full(),
-                    )
-                    .child(Scrollbar::new("scrollbar", handle.clone()).on_drag({
+                    })
+                    .children(drawn_rows)
+                    .child(Scrollbar::counted("scrollbar", at, shown).on_drag({
                         let this = cx.entity();
                         move |part, _, cx| this.update(cx, |this, cx| this.dragged(part, cx))
                     })),
             )
             .when(scrolls, |view| {
                 view.child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .h(Scrollbar::WIDTH)
-                        .child(Scrollbar::new("scrollbar-x", handle).horizontal()),
+                    div().relative().flex_none().h(Scrollbar::WIDTH).child(
+                        Scrollbar::counted("scrollbar-x", left / over, self.width / content)
+                            .horizontal()
+                            .on_drag({
+                                let this = cx.entity();
+                                move |part, _, cx| {
+                                    this.update(cx, |this, cx| {
+                                        this.left = over * part;
+                                        cx.notify();
+                                    })
+                                }
+                            }),
+                    ),
                 )
             })
     }

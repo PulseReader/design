@@ -102,6 +102,10 @@ impl Selection {
         }
     }
 
+    pub fn covers(self, start: Millis, end: Millis) -> bool {
+        self.from <= start && self.to.is_none_or(|to| to >= end)
+    }
+
     pub fn from_drag(a: Millis, b: Millis, start: Millis, end: Millis) -> Self {
         let (from, to) = (a.min(b).max(start), a.max(b).min(end));
         Self {

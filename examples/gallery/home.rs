@@ -9,7 +9,7 @@ use pulse_design::*;
 use crate::{
     Go, Screen,
     screens::{page, stack, theme_button},
-    store::{Store, UNMAPPED},
+    store::{PLACES, Source, Store, UNMAPPED},
 };
 
 const REPOSITORY: &str = "[YOUR REPO]";
@@ -18,6 +18,7 @@ pub struct Home {
     store: Entity<Store>,
     find: Entity<TextInput>,
     folded: HashSet<usize>,
+    folded_sources: HashSet<(usize, usize)>,
     creating: Option<Entity<ProjectForm>>,
     asking: Option<Entity<ConfirmDialog>>,
     reporting: Option<Entity<FeedbackDialog>>,
@@ -33,7 +34,7 @@ impl EventEmitter<Go> for Home {}
 
 impl Home {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hint = "Find a project, source or server";
+        let hint = "Find a project, source or log";
         let find = cx.new(|cx| {
             TextInput::new(hint, window, cx)
                 .icon(IconName::Search)
@@ -47,6 +48,7 @@ impl Home {
             store,
             find,
             folded: HashSet::new(),
+            folded_sources: HashSet::new(),
             creating: None,
             asking: None,
             reporting: None,
@@ -97,8 +99,8 @@ impl Home {
         let dialog = cx.new(|cx| {
             ConfirmDialog::new(
                 format!("Remove {name} from {project}?"),
-                format!("This removes the source on {place} and its filters from the project. The log files are not deleted."),
-                "Remove source",
+                format!("This removes the log on {place} and its filters from the project. Its files are not deleted."),
+                "Remove log",
                 window,
                 cx,
             )
@@ -116,6 +118,49 @@ impl Home {
             }
             this.close_forms(cx);
         }));
+        self.asking = Some(dialog);
+    }
+
+    fn ask_to_remove_source(
+        &mut self,
+        project: usize,
+        place: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_forms(cx);
+        let store = self.store.read(cx);
+        let logs = store.sources_of(project).filter(|s| s.place == place);
+        let (name, logs) = (PLACES[place].0, count(logs.count(), "log"));
+        let from = store.name_of(project);
+        let dialog = cx.new(|cx| {
+            ConfirmDialog::new(
+                format!("Remove {name} from {from}?"),
+                format!("This removes the source, its {logs} and their filters from the project. The files on {name} are not deleted."),
+                format!("Remove source and {logs}"),
+                window,
+                cx,
+            )
+        });
+        self._form = Some(
+            cx.subscribe_in(&dialog, window, move |this, _, event, window, cx| {
+                if *event == ConfirmDialogEvent::Confirmed {
+                    this.store.update(cx, |store, cx| {
+                        store.change(
+                            format!("{name} and its {logs} were removed from {from}. The files are untouched."),
+                            cx,
+                            |store| {
+                                store
+                                    .sources
+                                    .retain(|s| s.project != project || s.place != place)
+                            },
+                        )
+                    });
+                    window.focus(&this.undo, cx);
+                }
+                this.close_forms(cx);
+            }),
+        );
         self.asking = Some(dialog);
     }
 
@@ -165,11 +210,34 @@ impl Home {
 
     fn on_source(
         &mut self,
-        id: usize,
-        event: &SourceEvent,
+        project: usize,
+        place: usize,
+        event: SourceEvent,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        match event {
+            SourceEvent::Fold { open: true } => _ = self.folded_sources.remove(&(project, place)),
+            SourceEvent::Fold { open: false } => _ = self.folded_sources.insert((project, place)),
+            SourceEvent::Remove => self.ask_to_remove_source(project, place, window, cx),
+            _ => {}
+        }
+        cx.notify();
+        self.store.update(cx, |store, cx| match event {
+            SourceEvent::Fold { .. } | SourceEvent::Remove => {}
+            SourceEvent::Connect(on) => store.connect(project, place, on, cx),
+            SourceEvent::Select(on) => {
+                for log in &mut store.sources {
+                    if log.project == project && log.place == place {
+                        log.ticked = on;
+                    }
+                }
+                cx.notify();
+            }
+        });
+    }
+
+    fn on_log(&mut self, id: usize, event: &LogEvent, window: &mut Window, cx: &mut Context<Self>) {
         let store = self.store.read(cx);
         let Some(source) = store.sources.iter().find(|s| s.id == id).cloned() else {
             return;
@@ -181,23 +249,13 @@ impl Home {
             .map(|p| (p.id, p.name.clone()))
             .collect();
         self.store.update(cx, |store, cx| match event {
-            SourceEvent::Select(on) => store
+            LogEvent::Select(on) => store
                 .sources
                 .iter_mut()
                 .filter(|s| s.id == id)
                 .for_each(|s| s.ticked = *on),
-            SourceEvent::Connect(on) => {
-                store
-                    .sources
-                    .iter_mut()
-                    .filter(|s| s.id == id)
-                    .for_each(|s| {
-                        s.live = *on;
-                        s.dropped = !on;
-                    })
-            }
-            SourceEvent::Open => store.open(source.project, Some(vec![id]), cx),
-            SourceEvent::MoveTo(ix) => {
+            LogEvent::Open => store.open(source.project, Some(vec![id]), cx),
+            LogEvent::MoveTo(ix) => {
                 if let Some((target, name)) = targets.get(*ix) {
                     store.change(
                         format!("{} was moved to {name}.", source.name),
@@ -212,17 +270,17 @@ impl Home {
                     );
                 }
             }
-            SourceEvent::Move | SourceEvent::Remove => {}
+            LogEvent::Move | LogEvent::Remove => {}
         });
         match event {
-            SourceEvent::Open => cx.emit(Go(Screen::Viewer)),
-            SourceEvent::Move => {
+            LogEvent::Open => cx.emit(Go(Screen::Viewer)),
+            LogEvent::Move => {
                 let moving = (self.moving != Some(id)).then_some(id);
                 self.close_forms(cx);
                 self.moving = moving;
             }
-            SourceEvent::MoveTo(_) => self.close_forms(cx),
-            SourceEvent::Remove => self.ask_to_remove(id, window, cx),
+            LogEvent::MoveTo(_) => self.close_forms(cx),
+            LogEvent::Remove => self.ask_to_remove(id, window, cx),
             _ => {}
         }
         cx.notify();
@@ -235,11 +293,19 @@ impl Render for Home {
         let store = self.store.read(cx);
         let find = self.find.read(cx).text().trim().to_lowercase();
         let any = !store.is_blank();
-        let connected = store.sources.iter().filter(|s| s.live).count();
+        let sources_and_logs = |logs: &[&Source]| {
+            let sources: HashSet<_> = logs.iter().map(|s| (s.project, s.place)).collect();
+            format!(
+                "{}, {}",
+                count(sources.len(), "source"),
+                count(logs.len(), "log")
+            )
+        };
+        let kept: Vec<_> = store.sources.iter().collect();
         let summary = format!(
-            "{}, {connected} of {} connected",
+            "{}, {}",
             count(store.projects.len(), "project"),
-            count(store.sources.len(), "source")
+            sources_and_logs(&kept)
         );
         let picked: Vec<usize> = store
             .sources
@@ -270,13 +336,17 @@ impl Render for Home {
             let status = if all.is_empty() {
                 "Empty".to_string()
             } else {
-                format!("{}, {up} connected", count(all.len(), "source"))
+                sources_and_logs(&all)
             };
+            let down: HashSet<_> = all.iter().filter(|s| !s.live).map(|s| s.place).collect();
+            let trouble = (!down.is_empty())
+                .then(|| format!("{} disconnected", count(down.len(), "source")).into());
             let targets: Vec<SharedString> = store.names(Some(id));
             sections.push(
                 stack(0.)
                     .child(
                         ProjectHeading::new(format!("project-{id}"), project.name.clone(), status)
+                            .trouble(trouble)
                             .open(open)
                             .settings(id != UNMAPPED)
                             .can_open(up > 0)
@@ -286,30 +356,71 @@ impl Render for Home {
                         this.child(
                             div()
                                 .py(px(14.))
-                                .pl(px(24.))
+                                .pl(px(12.))
                                 .text_color(t.muted)
                                 .child(if id == UNMAPPED {
                                     "No sources here. When you delete a project, its sources move here."
                                 } else {
-                                    "No sources yet. Use Add source at the top, or move one here from another project."
+                                    "No sources yet. Use Add source at the top, or move a log here from another project."
                                 }),
                         )
                     })
                     .when(open, |this| {
-                        this.children(seen.into_iter().map(|source| {
-                            let source_id = source.id;
-                            SourceRow::new(
-                                format!("source-{source_id}"),
-                                source.name.clone(),
-                                format!("{}, {}", count(source.files, "file"), source.format),
+                        this.children((0..PLACES.len()).filter_map(|place| {
+                            let logs: Vec<_> = seen.iter().filter(|s| s.place == place).collect();
+                            let first = logs.first()?;
+                            let link = if first.live {
+                                LinkState::Connected
+                            } else {
+                                LinkState::Disconnected
+                            };
+                            let whole = all.iter().filter(|s| s.place == place);
+                            let ticked = whole.clone().filter(|s| s.ticked).count();
+                            let unfolded = !find.is_empty()
+                                || !self.folded_sources.contains(&(id, place));
+                            let heading = SourceHeading::new(
+                                format!("source-{id}-{place}"),
+                                first.place_name(),
+                                first.status(),
+                                link,
                             )
-                            .place(source.place_name(), source.status(), source.live)
-                            .remote(source.place > 0)
-                            .selected(source.ticked)
-                            .can_move(!targets.is_empty())
-                            .when(self.moving == Some(source_id), |this| this.moving(targets.clone()))
-                            .filters(source.filters.clone())
-                            .on_event(cx.listener(move |this, event: &SourceEvent, window, cx| this.on_source(source_id, event, window, cx)))
+                            .open(unfolded)
+                            .logs(whole.clone().count())
+                            .remote(place > 0)
+                            .selected(Check::of(ticked, whole.count()))
+                            .on_event(cx.listener(move |this, event: &SourceEvent, window, cx| {
+                                this.on_source(id, place, *event, window, cx)
+                            }));
+                            let count_here = logs.len();
+                            let logs = if unfolded { logs } else { Vec::new() };
+                            Some(stack(0.).pt(px(12.)).child(heading).children(
+                                logs.into_iter().enumerate().map(|(ix, log)| {
+                                    let log_id = log.id;
+                                    LogEntry::new(
+                                        format!("log-{log_id}"),
+                                        log.name.clone(),
+                                        format!("{}, {}", count(log.files, "file"), log.format),
+                                    )
+                                    .source(log.place_name(), link)
+                                    .status(match (link.is_down(), place) {
+                                        (true, _) => "Disconnected",
+                                        (false, 0) => "Following",
+                                        (false, _) => "Streaming",
+                                    })
+                                    .last(ix + 1 == count_here)
+                                    .selected(log.ticked)
+                                    .can_move(!targets.is_empty())
+                                    .when(self.moving == Some(log_id), |this| {
+                                        this.moving(targets.clone())
+                                    })
+                                    .filters(log.filters.clone())
+                                    .on_event(cx.listener(
+                                        move |this, event: &LogEvent, window, cx| {
+                                            this.on_log(log_id, event, window, cx)
+                                        },
+                                    ))
+                                }),
+                            ))
                         }))
                     }),
             );
@@ -337,7 +448,7 @@ impl Render for Home {
             )
             .child(
                 div().id("page").flex_1().min_h_0().overflow_y_scroll().flex().flex_col().items_center().child(
-                    stack(22.)
+                    stack(26.)
                         .w_full()
                         .max_w(px(1280.))
                         .px(px(48.))
@@ -357,9 +468,9 @@ impl Render for Home {
                                             .on_click(cx.listener(|this, _, window, cx| this.start_new(window, cx))),
                                     )
                                     .child(match picked_project {
-                                        None => div().py(px(8.)).text_color(t.muted).child("Tick sources to open them together").into_any_element(),
+                                        None => div().py(px(8.)).text_color(t.muted).child("Tick logs to open them together").into_any_element(),
                                         Some(project) => {
-                                            let label = if picked.len() == 1 { "Open 1 source".to_string() } else { format!("Open {} together", picked.len()) };
+                                            let label = if picked.len() == 1 { "Open 1 log".to_string() } else { format!("Open {} logs together", picked.len()) };
                                             Button::new("open", label)
                                                 .primary()
                                                 .size(ButtonSize::Medium)
@@ -408,7 +519,7 @@ impl Render for Home {
                         })
                         .children(sections)
                         .when(none, |this| {
-                            this.child(format!("No project, source or server has “{}” in its name.", self.find.read(cx).text()))
+                            this.child(format!("No project, source or log has “{}” in its name.", self.find.read(cx).text()))
                         })
                         .when(!any && self.creating.is_none(), |this| {
                             this.child(PageTitle::new("Create a project to start").about(

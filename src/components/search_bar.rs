@@ -65,7 +65,7 @@ impl EventEmitter<SearchBarEvent> for SearchBar {}
 
 impl SearchBar {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let hint = "Search text, or filter with field=value";
+        let hint = "Search text, or filter with field=value or ms>500";
         let input = cx.new(|cx| {
             TextInput::new(hint, window, cx)
                 .placeholder(hint)

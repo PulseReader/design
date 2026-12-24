@@ -249,6 +249,25 @@ impl Store {
             text: what.into(),
         });
         edit(self);
+        self.share_links();
+        cx.notify();
+    }
+
+    fn share_links(&mut self) {
+        let mut links = HashMap::new();
+        for source in &mut self.sources {
+            let link = (source.live, source.dropped);
+            let (live, dropped) = *links.entry((source.project, source.place)).or_insert(link);
+            (source.live, source.dropped) = (live, dropped);
+        }
+    }
+
+    pub fn connect(&mut self, project: usize, place: usize, on: bool, cx: &mut Context<Self>) {
+        for source in &mut self.sources {
+            if source.project == project && source.place == place {
+                (source.live, source.dropped) = (on, !on);
+            }
+        }
         cx.notify();
     }
 
@@ -361,6 +380,6 @@ impl Store {
                 ticked: false,
             });
         }
-        cx.notify();
+        self.connect(project, 1, true, cx);
     }
 }

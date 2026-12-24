@@ -7,6 +7,7 @@ mod json;
 mod level;
 mod project;
 mod query;
+mod surroundings;
 mod timeline;
 
 pub use calendar::*;
@@ -18,4 +19,5 @@ pub use json::*;
 pub use level::*;
 pub use project::*;
 pub use query::*;
+pub use surroundings::*;
 pub use timeline::*;

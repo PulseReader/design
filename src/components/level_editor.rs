@@ -223,10 +223,10 @@ impl LevelEditor {
                 cx.set_global(levels.clone());
                 self.load(&levels, window, cx);
                 self.status = if self.project.is_empty() {
-                    "Saved. Every source now uses these levels.".into()
+                    "Saved. Every log now uses these levels.".into()
                 } else {
                     format!(
-                        "Saved. Every source in {} now uses these levels.",
+                        "Saved. Every log in {} now uses these levels.",
                         self.project
                     )
                     .into()

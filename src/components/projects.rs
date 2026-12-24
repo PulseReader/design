@@ -1,14 +1,15 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, IntoElement, RenderOnce, Role, SharedString, Window, div,
-    prelude::*, px,
+    App, Bounds, ElementId, FontWeight, Hsla, IntoElement, Pixels, RenderOnce, Role, SharedString,
+    Window, canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
 use super::{
-    Button, Checkbox, Chip, Handler, Icon, IconButton, IconName, KeyboardFocus, column, note, row,
+    Button, Check, Checkbox, Chip, Handler, Icon, IconButton, IconName, KeyboardFocus, column,
+    note, row,
 };
-use crate::ActiveTheme;
+use crate::{ActiveTheme, Theme, count};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ProjectEvent {
@@ -22,6 +23,7 @@ pub struct ProjectHeading {
     id: SharedString,
     name: SharedString,
     status: SharedString,
+    trouble: Option<SharedString>,
     open: bool,
     settings: bool,
     can_open: bool,
@@ -38,11 +40,17 @@ impl ProjectHeading {
             id: id.into(),
             name: name.into(),
             status: status.into(),
+            trouble: None,
             open: true,
             settings: true,
             can_open: false,
             on_event: None,
         }
+    }
+
+    pub fn trouble(mut self, trouble: Option<SharedString>) -> Self {
+        self.trouble = trouble;
+        self
     }
 
     pub fn open(mut self, open: bool) -> Self {
@@ -99,7 +107,8 @@ impl RenderOnce for ProjectHeading {
                     .gap(px(10.))
                     .py(px(4.))
                     .rounded(px(3.))
-                    .text_size(px(16.))
+                    .text_size(px(18.))
+                    .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .on_click(send(ProjectEvent::Fold { open: !open }))
                     .child(Icon::new(if open {
@@ -110,11 +119,19 @@ impl RenderOnce for ProjectHeading {
                     .child(div().truncate().child(name.clone())),
             )
             .child(
-                note(self.status, cx)
+                row()
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .text_size(px(13.)),
+                    .gap(px(14.))
+                    .text_size(px(13.))
+                    .child(note(self.status, cx).truncate())
+                    .children(self.trouble.map(|text| {
+                        div()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(t.warn)
+                            .child(text)
+                    })),
             )
             .child(
                 row()
@@ -145,34 +162,261 @@ impl RenderOnce for ProjectHeading {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LinkState {
+    Connected,
+    #[default]
+    Waiting,
+    Disconnected,
+}
+
+impl LinkState {
+    pub fn is_down(self) -> bool {
+        self == Self::Disconnected
+    }
+
+    fn color(self, t: &Theme) -> Hsla {
+        match self {
+            Self::Connected => t.accent,
+            Self::Waiting => t.muted,
+            Self::Disconnected => t.warn,
+        }
+    }
+
+    fn text_color(self, t: &Theme) -> Hsla {
+        if self.is_down() { t.warn } else { t.muted }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SourceEvent {
+    Fold { open: bool },
+    Select(bool),
+    Connect(bool),
+    Remove,
+}
+
+#[derive(IntoElement)]
+pub struct SourceHeading {
+    id: SharedString,
+    name: SharedString,
+    status: SharedString,
+    link: LinkState,
+    open: bool,
+    logs: usize,
+    remote: bool,
+    selected: Check,
+    on_event: Option<Handler<SourceEvent>>,
+}
+
+impl SourceHeading {
+    pub fn new(
+        id: impl Into<SharedString>,
+        name: impl Into<SharedString>,
+        status: impl Into<SharedString>,
+        link: LinkState,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            status: status.into(),
+            link,
+            open: true,
+            logs: 0,
+            remote: false,
+            selected: Check::Off,
+            on_event: None,
+        }
+    }
+
+    pub fn open(mut self, open: bool) -> Self {
+        self.open = open;
+        self
+    }
+
+    pub fn logs(mut self, logs: usize) -> Self {
+        self.logs = logs;
+        self
+    }
+
+    pub fn remote(mut self, remote: bool) -> Self {
+        self.remote = remote;
+        self
+    }
+
+    pub fn selected(mut self, selected: Check) -> Self {
+        self.selected = selected;
+        self
+    }
+
+    pub fn on_event(mut self, f: impl Fn(&SourceEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_event = Some(Rc::new(f));
+        self
+    }
+}
+
+const EDGE: Pixels = px(12.);
+const CHEVRON: Pixels = px(24.);
+const GLYPH: Pixels = px(20.);
+const GAP: Pixels = px(14.);
+const TICK: Pixels = px(16.);
+const DASH: Pixels = px(5.);
+
+impl RenderOnce for SourceHeading {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme().clone();
+        let id = |part: usize| ElementId::from((self.id.clone(), part));
+        let send = |event: SourceEvent| {
+            let on_event = self.on_event.clone();
+            move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
+                cx.stop_propagation();
+                if let Some(f) = &on_event {
+                    f(&event, window, cx)
+                }
+            }
+        };
+        let open = self.open;
+        let fold = SourceEvent::Fold { open: !open };
+        let up = self.link == LinkState::Connected;
+        let action = if up { "Disconnect" } else { "Connect" };
+        let on_select = self.on_event.clone();
+        row()
+            .id(id(3))
+            .w_full()
+            .min_h(px(46.))
+            .gap(GAP)
+            .px(EDGE)
+            .py(px(7.))
+            .bg(t.band)
+            .rounded(px(6.))
+            .cursor_pointer()
+            .on_click(send(fold))
+            .child(
+                row()
+                    .flex_none()
+                    .w(CHEVRON + GLYPH)
+                    .child(
+                        div()
+                            .id(id(4))
+                            .role(Role::Button)
+                            .aria_label(self.name.clone())
+                            .aria_expanded(open)
+                            .keyboard_focus(&t)
+                            .flex_none()
+                            .w(px(14.))
+                            .mr(CHEVRON - px(14.))
+                            .rounded(px(3.))
+                            .on_click(send(fold))
+                            .child(Icon::new(if open {
+                                IconName::ChevronDown
+                            } else {
+                                IconName::ChevronRight
+                            })),
+                    )
+                    .child(
+                        Icon::new(if self.remote {
+                            IconName::Server
+                        } else {
+                            IconName::Computer
+                        })
+                        .size(GLYPH)
+                        .color(self.link.color(&t)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .w(TICK)
+                    .when(!self.link.is_down(), |this| {
+                        this.child(
+                            Checkbox::new(id(0), self.selected)
+                                .aria_label(format!("Select every log on {}", self.name))
+                                .when_some(on_select, |this, f| {
+                                    this.on_change(move |on, window, cx| {
+                                        f(&SourceEvent::Select(*on), window, cx)
+                                    })
+                                }),
+                        )
+                    }),
+            )
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(12.))
+                    .text_size(px(13.))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(15.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(self.name.clone()),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(self.link.text_color(&t))
+                            .child(self.status.clone()),
+                    )
+                    .when(!open, |this| {
+                        this.child(note(count(self.logs, "log"), cx).flex_none())
+                    }),
+            )
+            .child(
+                row()
+                    .flex_none()
+                    .gap(px(8.))
+                    .text_size(px(13.))
+                    .when(self.remote, |this| {
+                        this.child(
+                            Button::new(id(1), action)
+                                .aria_label(format!("{action} {}", self.name))
+                                .on_click(send(SourceEvent::Connect(!up))),
+                        )
+                    })
+                    .child(
+                        IconButton::new(
+                            id(2),
+                            IconName::Trash,
+                            format!("Remove {} and its logs", self.name),
+                        )
+                        .header()
+                        .red()
+                        .on_click(send(SourceEvent::Remove)),
+                    ),
+            )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogEvent {
     Select(bool),
     Open,
-    Connect(bool),
     Move,
     MoveTo(usize),
     Remove,
 }
 
 #[derive(IntoElement)]
-pub struct SourceRow {
+pub struct LogEntry {
     id: SharedString,
     name: SharedString,
     note: SharedString,
     place: SharedString,
     status: SharedString,
-    connected: bool,
-    remote: bool,
-    idle: bool,
+    link: LinkState,
+    trouble: bool,
+    last: bool,
     selected: bool,
     can_move: bool,
     targets: Option<Vec<SharedString>>,
     filters: Vec<SharedString>,
-    on_event: Option<Handler<SourceEvent>>,
+    on_event: Option<Handler<LogEvent>>,
 }
 
-impl SourceRow {
+impl LogEntry {
     pub fn new(
         id: impl Into<SharedString>,
         name: impl Into<SharedString>,
@@ -184,9 +428,9 @@ impl SourceRow {
             note: note.into(),
             place: SharedString::default(),
             status: SharedString::default(),
-            connected: false,
-            remote: false,
-            idle: false,
+            link: LinkState::default(),
+            trouble: false,
+            last: false,
             selected: false,
             can_move: false,
             targets: None,
@@ -195,25 +439,24 @@ impl SourceRow {
         }
     }
 
-    pub fn place(
-        mut self,
-        place: impl Into<SharedString>,
-        status: impl Into<SharedString>,
-        connected: bool,
-    ) -> Self {
-        self.place = place.into();
+    pub fn source(mut self, name: impl Into<SharedString>, link: LinkState) -> Self {
+        self.place = name.into();
+        self.link = link;
+        self
+    }
+
+    pub fn status(mut self, status: impl Into<SharedString>) -> Self {
         self.status = status.into();
-        self.connected = connected;
         self
     }
 
-    pub fn remote(mut self, remote: bool) -> Self {
-        self.remote = remote;
+    pub fn trouble(mut self, trouble: bool) -> Self {
+        self.trouble = trouble;
         self
     }
 
-    pub fn idle(mut self, idle: bool) -> Self {
-        self.idle = idle;
+    pub fn last(mut self, last: bool) -> Self {
+        self.last = last;
         self
     }
 
@@ -237,7 +480,7 @@ impl SourceRow {
         self
     }
 
-    pub fn on_event(mut self, f: impl Fn(&SourceEvent, &mut Window, &mut App) + 'static) -> Self {
+    pub fn on_event(mut self, f: impl Fn(&LogEvent, &mut Window, &mut App) + 'static) -> Self {
         self.on_event = Some(Rc::new(f));
         self
     }
@@ -247,11 +490,41 @@ fn share(share: f32) -> gpui::Div {
     div().flex_grow(share).flex_basis(px(0.)).min_w_0()
 }
 
-impl RenderOnce for SourceRow {
+fn wire(link: LinkState, t: &Theme) -> gpui::Canvas<()> {
+    let color = link.color(t);
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            if link == LinkState::Connected {
+                return window.paint_quad(fill(bounds, color));
+            }
+            let down = bounds.size.height > bounds.size.width;
+            let length = if down {
+                bounds.size.height
+            } else {
+                bounds.size.width
+            };
+            let mut at = px(0.);
+            while at < length {
+                let dash = DASH.min(length - at);
+                let (from, size) = if down {
+                    (point(px(0.), at), size(bounds.size.width, dash))
+                } else {
+                    (point(at, px(0.)), size(dash, bounds.size.height))
+                };
+                window.paint_quad(fill(Bounds::new(bounds.origin + from, size), color));
+                at += DASH + px(4.);
+            }
+        },
+    )
+    .absolute()
+}
+
+impl RenderOnce for LogEntry {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.theme().clone();
         let id = |part: usize| ElementId::from((self.id.clone(), part));
-        let send = |event: SourceEvent| {
+        let send = |event: LogEvent| {
             let on_event = self.on_event.clone();
             move |_: &gpui::ClickEvent, window: &mut Window, cx: &mut App| {
                 if let Some(f) = &on_event {
@@ -259,37 +532,61 @@ impl RenderOnce for SourceRow {
                 }
             }
         };
-        let live = self.connected;
+        let link = self.link;
+        let can_open = !link.is_down();
+        let warns = link.is_down() || self.trouble;
         let full = format!("{} on {}", self.name, self.place);
         let on_select = self.on_event.clone();
-        let up = live && !self.idle;
-        let link = if up { "Disconnect" } else { "Connect" };
+        let from = EDGE + CHEVRON + px(9.);
+        let reach = if link.is_down() { px(15.) } else { px(26.) };
 
         column()
+            .relative()
             .w_full()
-            .py(px(8.))
-            .border_b_1()
-            .border_color(t.line)
+            .when(!self.last, |this| {
+                this.child(wire(link, &t).left(from).top_0().bottom_0().w(px(2.)))
+            })
             .child(
                 row()
+                    .relative()
                     .w_full()
-                    .gap(px(18.))
-                    .child(div().flex_none().w(px(16.)).when(live, |this| {
+                    .gap(GAP)
+                    .px(EDGE)
+                    .py(px(8.))
+                    .when(self.last, |this| {
+                        this.child(
+                            wire(link, &t)
+                                .left(from)
+                                .top_0()
+                                .bottom(relative(0.5))
+                                .w(px(2.)),
+                        )
+                    })
+                    .child(
+                        wire(link, &t)
+                            .left(from)
+                            .top(relative(0.5))
+                            .mt(px(-1.))
+                            .w(reach)
+                            .h(px(2.)),
+                    )
+                    .child(div().flex_none().w(CHEVRON + GLYPH))
+                    .child(div().flex_none().w(TICK).when(can_open, |this| {
                         this.child(
                             Checkbox::new(id(0), self.selected)
                                 .aria_label(format!("Select {full}"))
                                 .when_some(on_select, |this, f| {
                                     this.on_change(move |on, window, cx| {
-                                        f(&SourceEvent::Select(*on), window, cx)
+                                        f(&LogEvent::Select(*on), window, cx)
                                     })
                                 }),
                         )
                     }))
                     .child(
-                        share(2.2)
-                            .min_w(px(160.))
-                            .child(row().font_weight(FontWeight::SEMIBOLD).map(|this| {
-                                if live {
+                        share(1.4)
+                            .min_w(px(150.))
+                            .child(row().font_weight(FontWeight::MEDIUM).map(|this| {
+                                if can_open {
                                     this.child(
                                         div().min_w_0().ml(px(-5.)).my(px(-3.)).child(
                                             Button::new(id(1), self.name.clone())
@@ -297,7 +594,7 @@ impl RenderOnce for SourceRow {
                                                 .underlined()
                                                 .wraps()
                                                 .aria_label(format!("Open only {full}"))
-                                                .on_click(send(SourceEvent::Open)),
+                                                .on_click(send(LogEvent::Open)),
                                         ),
                                     )
                                 } else {
@@ -307,41 +604,16 @@ impl RenderOnce for SourceRow {
                             .child(note(self.note, cx).truncate().text_size(px(13.))),
                     )
                     .child(
-                        share(1.7)
-                            .flex()
-                            .items_center()
-                            .gap(px(12.))
-                            .child(
-                                column()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .truncate()
-                                            .child(self.place),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(13.))
-                                            .text_color(if live { t.muted } else { t.warn })
-                                            .truncate()
-                                            .child(self.status),
-                                    ),
-                            )
-                            .when(self.remote, |this| {
-                                this.child(
-                                    div().flex_none().text_size(px(13.)).child(
-                                        Button::new(id(2), link)
-                                            .faint()
-                                            .aria_label(format!("{link} {full}"))
-                                            .on_click(send(SourceEvent::Connect(!up))),
-                                    ),
-                                )
-                            }),
+                        div()
+                            .flex_none()
+                            .w(px(130.))
+                            .text_size(px(13.))
+                            .text_color(if warns { t.warn } else { t.muted })
+                            .when(warns, |this| this.font_weight(FontWeight::MEDIUM))
+                            .child(self.status),
                     )
                     .child(
-                        share(1.2)
+                        share(1.6)
                             .flex()
                             .flex_wrap()
                             .items_center()
@@ -358,12 +630,12 @@ impl RenderOnce for SourceRow {
                             .justify_end()
                             .gap(px(8.))
                             .text_size(px(13.))
-                            .when(live, |this| {
+                            .when(can_open, |this| {
                                 this.child(
                                     Button::new(id(3), "Open")
                                         .faint()
                                         .aria_label(format!("Open only {full}"))
-                                        .on_click(send(SourceEvent::Open)),
+                                        .on_click(send(LogEvent::Open)),
                                 )
                             })
                             .when(self.can_move, |this| {
@@ -373,14 +645,14 @@ impl RenderOnce for SourceRow {
                                         .muted()
                                         .icon(IconName::Move)
                                         .aria_label(format!("Move {full} to another project"))
-                                        .on_click(send(SourceEvent::Move)),
+                                        .on_click(send(LogEvent::Move)),
                                 )
                             })
                             .child(
                                 IconButton::new(id(5), IconName::Trash, format!("Remove {full}"))
                                     .header()
                                     .red()
-                                    .on_click(send(SourceEvent::Remove)),
+                                    .on_click(send(LogEvent::Remove)),
                             ),
                     ),
             )
@@ -389,14 +661,17 @@ impl RenderOnce for SourceRow {
                     row()
                         .flex_wrap()
                         .gap(px(8.))
-                        .mt(px(8.))
+                        .mt(px(2.))
+                        .mb(px(10.))
+                        .ml(EDGE + CHEVRON + GLYPH + GAP + TICK + GAP)
+                        .mr(EDGE)
                         .px(px(12.))
                         .py(px(10.))
                         .bg(t.chrome)
                         .rounded(px(6.))
                         .child(div().mr(px(4.)).child(format!("Move {} to", self.name)))
                         .children(targets.into_iter().enumerate().map(|(ix, target)| {
-                            Button::new(id(10 + ix), target).on_click(send(SourceEvent::MoveTo(ix)))
+                            Button::new(id(10 + ix), target).on_click(send(LogEvent::MoveTo(ix)))
                         })),
                 )
             })

@@ -20,6 +20,13 @@ struct Open {
     place: &'static str,
 }
 
+struct Around {
+    around: Surroundings,
+    anchor: u128,
+    origin: u128,
+    back: Selection,
+}
+
 pub struct Viewer {
     store: Entity<Store>,
     open: Vec<Open>,
@@ -35,6 +42,7 @@ pub struct Viewer {
     counts: Vec<(Level, usize)>,
     shown: usize,
     matches: Vec<u128>,
+    around: Option<Around>,
     missed: usize,
     side_width: Pixels,
     side_open: bool,
@@ -72,18 +80,20 @@ impl Viewer {
         let table = cx.new(|cx| LogTable::new(Clock::UTC, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, event, cx| match event {
-                SearchBarEvent::Changed => this.refilter(cx),
+                SearchBarEvent::Changed => this.filters_changed(cx),
                 SearchBarEvent::Next => this.step(true, cx),
                 SearchBarEvent::Previous => this.step(false, cx),
                 SearchBarEvent::HistoryChanged => {}
             }),
             cx.subscribe(&range, |this, _, TimeRangeEvent::Changed(selection), cx| {
+                this.around = None;
                 this.timeline
                     .update(cx, |timeline, cx| timeline.set_selection(*selection, cx));
                 this.refilter(cx);
             }),
             cx.subscribe(&timeline, |this, _, event: &TimelineEvent, cx| {
                 if let TimelineEvent::Changed(selection) = event {
+                    this.around = None;
                     this.range
                         .update(cx, |range, cx| range.set_selection(*selection, cx));
                     this.refilter(cx);
@@ -125,6 +135,7 @@ impl Viewer {
             counts: Vec::new(),
             shown: 0,
             matches: Vec::new(),
+            around: None,
             missed: 0,
             side_width: px(252.),
             side_open: true,
@@ -165,6 +176,7 @@ impl Viewer {
             }
         }
         self.missed = 0;
+        self.around = None;
         self.hidden_files.clear();
         self.hidden_levels.clear();
         self.table
@@ -212,6 +224,53 @@ impl Viewer {
             .update(cx, |range, cx| range.set_selection(selection, cx));
         self.timeline
             .update(cx, |timeline, cx| timeline.set_selection(selection, cx));
+    }
+
+    fn show_around(&mut self, line: &LogLine, cx: &mut Context<Self>) {
+        let around = Surroundings::new(line.at);
+        match &mut self.around {
+            Some(held) => held.anchor = line.id,
+            None => {
+                self.around = Some(Around {
+                    around,
+                    anchor: line.id,
+                    origin: line.id,
+                    back: self.range.read(cx).selection(),
+                })
+            }
+        }
+        self.resize_around(around, cx);
+    }
+
+    fn resize_around(&mut self, around: Surroundings, cx: &mut Context<Self>) {
+        let Some(held) = &mut self.around else {
+            return;
+        };
+        held.around = around;
+        let table = self.table.read(cx);
+        let line = table
+            .selected()
+            .filter(|line| around.selection().contains(line.at))
+            .map_or(held.anchor, |line| line.id);
+        self.select_range(around.selection(), cx);
+        self.refilter(cx);
+        self.table.update(cx, |table, cx| table.reveal(line, cx));
+    }
+
+    fn back(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.around.take() {
+            self.select_range(held.back, cx);
+            self.refilter(cx);
+            self.table
+                .update(cx, |table, cx| table.reveal(held.origin, cx));
+        }
+    }
+
+    fn filters_changed(&mut self, cx: &mut Context<Self>) {
+        if let Some(held) = self.around.take() {
+            self.select_range(held.back, cx);
+        }
+        self.refilter(cx);
     }
 
     fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
@@ -278,6 +337,7 @@ impl Viewer {
         let levels = cx.global::<LevelSet>().clone();
         let is_field = |name: &str| {
             name == "level"
+                || about_message(name)
                 || self
                     .lines
                     .iter()
@@ -285,6 +345,7 @@ impl Viewer {
                     .any(|line| line.fields.iter().any(|(k, _)| k == name))
         };
         let query = parse_query(&options.text, is_field);
+        let ignored = self.around.is_some();
 
         let level_of = |line: &LogLine| {
             line.severity
@@ -294,15 +355,25 @@ impl Viewer {
         let fits = |line: &LogLine| {
             self.is_open(line)
                 && selection.contains(line.at)
-                && !self.hidden_files.contains(&line.file)
-                && query.terms.iter().all(|term| match term.field.as_str() {
-                    "level" => level_of(line)
-                        .is_some_and(|level| level.name.eq_ignore_ascii_case(&term.value)),
-                    field => line
-                        .fields
-                        .iter()
-                        .any(|(k, v)| k == field && v.eq_ignore_ascii_case(&term.value)),
-                })
+                && (ignored || !self.hidden_files.contains(&line.file))
+                && (ignored || query.terms.iter().all(|term| match term.field.as_str() {
+                    "level" => level_of(line).is_some_and(|level| {
+                        if term.op.compares() {
+                            levels
+                                .resolve(&Severity::Name(term.value.clone()))
+                                .is_some_and(|wanted| {
+                                    term.op.allows(level.severity.cmp(&wanted.severity))
+                                })
+                        } else {
+                            term.fits(&level.name)
+                        }
+                    }),
+                    field if about_message(field) && !term.op.compares() => {
+                        find_all(&line.message, &term.value, options.match_case).is_empty()
+                            == (term.op == Op::Not)
+                    }
+                    field => line.fields.iter().any(|(k, v)| k == field && term.fits(v)),
+                }))
         };
         let in_range: Vec<_> = self
             .lines
@@ -326,11 +397,15 @@ impl Viewer {
         let visible: Vec<_> = in_range
             .into_iter()
             .filter(|line| {
-                level_of(line).is_none_or(|level| !self.hidden_levels.contains(&level.name))
+                ignored || level_of(line).is_none_or(|level| !self.hidden_levels.contains(&level.name))
             })
             .collect();
 
-        let needle = query.text.clone();
+        let needle = if options.regex {
+            query.text.clone()
+        } else {
+            phrase(&query.text).into_owned()
+        };
         let pattern = options.regex.then(|| {
             regex::RegexBuilder::new(&needle)
                 .case_insensitive(!options.match_case)
@@ -350,7 +425,9 @@ impl Viewer {
         let hit = |line: &LogLine| {
             !find(&line.message).is_empty() || !find(&line.fields_text()).is_empty()
         };
-        self.matches = if query.text.is_empty() {
+        self.matches = if ignored {
+            Vec::new()
+        } else if query.text.is_empty() {
             if query.terms.is_empty() {
                 Vec::new()
             } else {
@@ -365,7 +442,7 @@ impl Viewer {
         };
         let matched = if invalid {
             MatchCount::InvalidPattern
-        } else if options.text.trim().is_empty() {
+        } else if ignored || options.text.trim().is_empty() {
             MatchCount::None
         } else {
             MatchCount::Found(self.matches.len())
@@ -415,6 +492,7 @@ impl Viewer {
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
+        self.around = None;
         self.hidden_files.clear();
         self.hidden_levels.clear();
         self.select_range(Selection::everything(START), cx);
@@ -455,6 +533,7 @@ impl Viewer {
                         "Streaming over SSH"
                     }
                     .into(),
+                    down: false,
                     sources: vec![source],
                 }),
             }
@@ -500,10 +579,15 @@ impl Render for Viewer {
             ),
             all => {
                 let files = all.iter().map(|s| s.files).sum();
-                (
-                    project,
-                    format!("{}, {}", count(all.len(), "source"), count(files, "file")),
-                )
+                (project, {
+                    let places: HashSet<_> = all.iter().map(|s| s.place).collect();
+                    format!(
+                        "{}, {}, {}",
+                        count(places.len(), "source"),
+                        count(all.len(), "log"),
+                        count(files, "file")
+                    )
+                })
             }
         };
         let mine = self.lines.iter().filter(|line| self.is_open(line)).count();
@@ -577,7 +661,7 @@ impl Render for Viewer {
                                             this.hidden_files.insert(event.file.clone());
                                         }
                                         this.refresh_timeline(cx);
-                                        this.refilter(cx);
+                                        this.filters_changed(cx);
                                     }))
                                     .when(editable, |this| {
                                         this.on_format(cx.listener(|_, _: &SharedString, _, cx| {
@@ -621,7 +705,7 @@ impl Render for Viewer {
                                                                     this.hidden_levels
                                                                         .insert(name.clone());
                                                                 }
-                                                                this.refilter(cx);
+                                                                this.filters_changed(cx);
                                                             },
                                                         ),
                                                     )
@@ -630,6 +714,14 @@ impl Render for Viewer {
                                     ),
                             )
                             .child(self.timeline.clone())
+                            .children(self.around.as_ref().map(|held| {
+                                SurroundingsBar::new(held.around, self.zone.read(cx).clock())
+                                    .span(Some((START, self.now())))
+                                    .on_change(cx.listener(|this, around: &Surroundings, _, cx| {
+                                        this.resize_around(*around, cx)
+                                    }))
+                                    .on_back(cx.listener(|this, _: &(), _, cx| this.back(cx)))
+                            }))
                             .child(
                                 div()
                                     .flex()
@@ -673,14 +765,7 @@ impl Render for Viewer {
                                                 })
                                                 .on_show_around(move |line, _, cx| {
                                                     viewer.update(cx, |this, cx| {
-                                                        this.select_range(
-                                                            Selection::around(line.at, MINUTE),
-                                                            cx,
-                                                        );
-                                                        this.refilter(cx);
-                                                        this.table.update(cx, |table, cx| {
-                                                            table.reveal(line.id, cx)
-                                                        });
+                                                        this.show_around(line, cx)
                                                     })
                                                 }),
                                         )
@@ -707,6 +792,9 @@ impl Render for Viewer {
                                             cx.listener(move |this, _, _, cx| {
                                                 this.missed = 0;
                                                 if !following {
+                                                    if let Some(held) = this.around.take() {
+                                                        this.select_range(held.back, cx);
+                                                    }
                                                     let from = this.range.read(cx).selection().from;
                                                     this.select_range(
                                                         Selection { from, to: None },
