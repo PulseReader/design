@@ -46,7 +46,7 @@ pub const LOGS: [Log; 3] = [
 
 pub struct Generator {
     seed: u64,
-    next_id: u64,
+    next_id: u128,
     at: Millis,
 }
 

@@ -151,6 +151,9 @@ impl TimeRange {
     pub fn set_span(&mut self, start: Millis, now: Millis) {
         self.start = start;
         self.now = now;
+        if self.quick == Some(Quick::Everything) || self.selection.from <= 0 {
+            self.selection.from = start;
+        }
     }
 
     fn summary(&self) -> String {

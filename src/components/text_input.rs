@@ -125,6 +125,7 @@ pub struct TextInput {
     mono: bool,
     bare: bool,
     compact: bool,
+    secret: bool,
     icon: Option<IconName>,
     selected: Range<usize>,
     reversed: bool,
@@ -161,6 +162,7 @@ impl TextInput {
             mono: false,
             bare: false,
             compact: false,
+            secret: false,
             icon: None,
             selected: 0..0,
             reversed: false,
@@ -199,6 +201,11 @@ impl TextInput {
 
     pub fn compact(mut self) -> Self {
         self.compact = true;
+        self
+    }
+
+    pub fn secret(mut self) -> Self {
+        self.secret = true;
         self
     }
 
@@ -476,7 +483,7 @@ impl TextInput {
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.secret {
             cx.write_to_clipboard(ClipboardItem::new_string(
                 self.text[self.selected.clone()].to_string(),
             ));
@@ -484,7 +491,7 @@ impl TextInput {
     }
 
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && !self.secret {
             self.copy(&Copy, window, cx);
             self.replace_text_in_range(None, "", window, cx);
         }
@@ -753,7 +760,7 @@ impl Render for TextInput {
                 Role::TextInput
             })
             .aria_label(self.label.clone())
-            .aria_value(self.text.clone())
+            .when(!self.secret, |this| this.aria_value(self.text.clone()))
             .aria_placeholder(self.placeholder.clone())
             .key_context("PulseInput")
             .track_focus(&self.focus_handle)
@@ -839,6 +846,19 @@ struct TextRows {
     lines: Vec<(usize, WrappedLine)>,
     rows: Vec<TextRow>,
     line_height: Pixels,
+    masked: bool,
+}
+
+const MASK: char = '\u{2022}';
+
+fn masked_index(text: &str, offset: usize) -> usize {
+    text[..offset].chars().count() * MASK.len_utf8()
+}
+
+fn unmasked_index(text: &str, offset: usize) -> usize {
+    text.char_indices()
+        .nth(offset / MASK.len_utf8())
+        .map_or(text.len(), |(ix, _)| ix)
 }
 
 impl TextRows {
@@ -871,7 +891,17 @@ impl TextRows {
             lines,
             rows,
             line_height,
+            masked: false,
         }
+    }
+
+    fn mask(mut self, text: SharedString) -> Self {
+        if let Some(row) = self.rows.first_mut() {
+            row.range = 0..text.len();
+        }
+        self.text = text;
+        self.masked = true;
+        self
     }
 
     fn height(&self) -> Pixels {
@@ -894,6 +924,11 @@ impl TextRows {
     fn x_of(&self, row: usize, offset: usize) -> Pixels {
         let row = &self.rows[row];
         let (start, line) = &self.lines[row.line];
+        let offset = if self.masked {
+            masked_index(&self.text, offset)
+        } else {
+            offset
+        };
         line.unwrapped_layout.x_for_index(offset - start) - row.x
     }
 
@@ -916,9 +951,13 @@ impl TextRows {
         let last = self.last_in(row);
         let row = &self.rows[row];
         let (start, line) = &self.lines[row.line];
-        (start + line.unwrapped_layout.closest_index_for_x(x + row.x))
-            .max(row.range.start)
-            .min(last)
+        let found = start + line.unwrapped_layout.closest_index_for_x(x + row.x);
+        let found = if self.masked {
+            unmasked_index(&self.text, found)
+        } else {
+            found
+        };
+        found.max(row.range.start).min(last)
     }
 
     fn index_at(&self, at: Point<Pixels>) -> usize {
@@ -973,8 +1012,13 @@ impl Element for TextLine {
         let input = self.input.read(cx);
         let style = window.text_style();
         let empty = input.text.is_empty();
-        let text = if empty {
+        let masked = input.secret && !empty;
+        let text: SharedString = if empty {
             input.placeholder.clone()
+        } else if masked {
+            std::iter::repeat_n(MASK, input.text.chars().count())
+                .collect::<String>()
+                .into()
         } else {
             input.text.clone()
         };
@@ -986,7 +1030,7 @@ impl Element for TextLine {
             underline: None,
             strikethrough: None,
         };
-        let runs: Vec<TextRun> = match input.marked.as_ref().filter(|_| !empty) {
+        let runs: Vec<TextRun> = match input.marked.as_ref().filter(|_| !empty && !masked) {
             Some(marked) => [
                 TextRun {
                     len: marked.start,
@@ -1031,6 +1075,11 @@ impl Element for TextLine {
             shaped
         };
         let rows = TextRows::new(text, shaped, line_height);
+        let rows = if masked {
+            rows.mask(input.text.clone())
+        } else {
+            rows
+        };
 
         let at = if empty { 0 } else { input.cursor() };
         let row = rows.row_of(at);

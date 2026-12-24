@@ -34,7 +34,7 @@ pub struct Viewer {
     hidden_levels: HashSet<String>,
     counts: Vec<(Level, usize)>,
     shown: usize,
-    matches: Vec<u64>,
+    matches: Vec<u128>,
     missed: usize,
     side_width: Pixels,
     side_open: bool,

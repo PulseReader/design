@@ -37,9 +37,13 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 const ROW: Pixels = px(24.);
 
+pub(super) fn element_key(id: u128) -> u64 {
+    id as u64 ^ (id >> 64) as u64
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogLine {
-    pub id: u64,
+    pub id: u128,
     pub at: Millis,
     pub severity: Option<Severity>,
     pub source: SharedString,
@@ -73,11 +77,13 @@ impl From<LogLine> for LogRow {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogTableEvent {
-    Selected(u64),
+    Selected(u128),
     Deselected,
     ColumnsResized,
     FollowStopped,
     ReachedTop,
+    NearTop,
+    NearBottom,
 }
 
 type Highlighter = Rc<dyn Fn(&str) -> Vec<Range<usize>>>;
@@ -86,8 +92,10 @@ pub struct LogTable {
     rows: Vec<LogRow>,
     bands: Vec<bool>,
     minute: Option<Millis>,
-    selected: Option<u64>,
-    last: Option<u64>,
+    selected: Option<u128>,
+    held: Option<Rc<LogLine>>,
+    last: Option<u128>,
+    near: (bool, bool),
     columns: Option<LogColumns>,
     width: Pixels,
     full_width: Pixels,
@@ -108,7 +116,9 @@ impl LogTable {
             bands: Vec::new(),
             minute: None,
             selected: None,
+            held: None,
             last: None,
+            near: (false, false),
             columns: None,
             width: px(0.),
             full_width: px(0.),
@@ -143,7 +153,7 @@ impl LogTable {
         self.settle(cx);
     }
 
-    fn anchor(&self) -> Option<(u64, Pixels)> {
+    fn anchor(&self) -> Option<(u128, Pixels)> {
         let handle = self.scroll.0.borrow().base_handle.clone();
         let top = -handle.offset().y;
         let height = handle.bounds().size.height;
@@ -165,7 +175,7 @@ impl LogTable {
             .or_else(|| on_screen().next())
     }
 
-    fn place(&self, id: u64, height: Pixels) {
+    fn place(&self, id: u128, height: Pixels) {
         let ix = self
             .rows
             .iter()
@@ -181,6 +191,35 @@ impl LogTable {
 
     pub fn append(&mut self, rows: Vec<LogRow>, cx: &mut Context<Self>) {
         self.push(rows);
+        self.settle(cx);
+    }
+
+    pub fn drop_first(&mut self, count: usize, cx: &mut Context<Self>) {
+        let count = count.min(self.rows.len());
+        if count == 0 {
+            return;
+        }
+        self.rows.drain(..count);
+        self.bands.drain(..count);
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let offset = handle.offset();
+        let y = (offset.y + self.row_height() * count as f32).min(px(0.));
+        handle.set_offset(point(offset.x, y));
+        self.settle(cx);
+    }
+
+    pub fn drop_last(&mut self, count: usize, cx: &mut Context<Self>) {
+        let keep = self.rows.len().saturating_sub(count);
+        if keep == self.rows.len() {
+            return;
+        }
+        self.rows.truncate(keep);
+        self.bands.truncate(keep);
+        self.minute = self.rows.iter().rev().find_map(|row| match row {
+            LogRow::Line(line) => Some(line.at.div_euclid(MINUTE)),
+            LogRow::Marker(_) => None,
+        });
+        self.near = (false, false);
         self.settle(cx);
     }
 
@@ -209,6 +248,31 @@ impl LogTable {
             self.bands.push(band);
         }
         self.rows.extend(rows);
+        self.near = (false, false);
+    }
+
+    fn watch_edges(&mut self, cx: &mut Context<Self>) {
+        let state = self.scroll.0.borrow();
+        if state.deferred_scroll_to_item.is_some() {
+            return;
+        }
+        let handle = state.base_handle.clone();
+        drop(state);
+        let height = handle.bounds().size.height;
+        if self.following || self.rows.is_empty() || height <= px(0.) {
+            return;
+        }
+        let top = -handle.offset().y;
+        let reach = self.row_height() * NEAR as f32;
+        let below = self.row_height() * self.rows.len() as f32 - top - height;
+        let near = (top < reach, below < reach);
+        if near.0 && !self.near.0 {
+            cx.emit(LogTableEvent::NearTop);
+        }
+        if near.1 && !self.near.1 {
+            cx.emit(LogTableEvent::NearBottom);
+        }
+        self.near = near;
     }
 
     fn settle(&mut self, cx: &mut Context<Self>) {
@@ -245,7 +309,9 @@ impl LogTable {
 
     pub fn selected(&self) -> Option<&Rc<LogLine>> {
         let id = self.selected?;
-        self.lines().find(|line| line.id == id)
+        self.lines()
+            .find(|line| line.id == id)
+            .or(self.held.as_ref().filter(|line| line.id == id))
     }
 
     fn lines(&self) -> impl Iterator<Item = &Rc<LogLine>> {
@@ -255,22 +321,24 @@ impl LogTable {
         })
     }
 
-    fn position(&self, id: u64) -> Option<usize> {
+    fn position(&self, id: u128) -> Option<usize> {
         self.rows
             .iter()
             .position(|row| matches!(row, LogRow::Line(line) if line.id == id))
     }
 
-    pub fn reveal(&mut self, id: u64, cx: &mut Context<Self>) {
+    pub fn reveal(&mut self, id: u128, cx: &mut Context<Self>) {
         if let Some(ix) = self.position(id) {
             self.scroll.scroll_to_item(ix, ScrollStrategy::Center);
             self.select(id, cx);
         }
     }
 
-    fn select(&mut self, id: u64, cx: &mut Context<Self>) {
+    fn select(&mut self, id: u128, cx: &mut Context<Self>) {
         self.stop_following(cx);
         if self.selected != Some(id) {
+            let held = self.lines().find(|line| line.id == id).cloned();
+            self.held = held;
             self.selected = Some(id);
             self.last = Some(id);
             cx.emit(LogTableEvent::Selected(id));
@@ -285,7 +353,7 @@ impl LogTable {
         }
     }
 
-    pub fn last_selected(&self) -> Option<u64> {
+    pub fn last_selected(&self) -> Option<u128> {
         self.selected.or(self.last)
     }
 
@@ -414,6 +482,16 @@ impl LogTable {
         }
     }
 
+    fn dragged(&mut self, part: f32, cx: &mut Context<Self>) {
+        if part < 1. {
+            self.stop_following(cx);
+        }
+        if part <= 0. {
+            cx.emit(LogTableEvent::ReachedTop);
+        }
+        cx.notify();
+    }
+
     fn render_row(
         &self,
         ix: usize,
@@ -480,7 +558,7 @@ impl LogTable {
                     .child(line.source.clone()),
             );
         div()
-            .id(("line", id))
+            .id(("line", element_key(id)))
             .role(Role::ListBoxOption)
             .aria_selected(selected)
             .aria_label(format!("{time} {}", line.message))
@@ -511,13 +589,14 @@ impl LogTable {
 
     fn styled(&self, line: &LogLine, t: &Theme) -> StyledText {
         let fields = line.fields_text();
-        let message = clip(&line.message, 2_000);
+        let message = clip(&line.message, 2_000).trim_start();
         let start = message.len() + 2;
         let text = if fields.is_empty() {
             message.to_string()
         } else {
             format!("{message}  {}", clip(&fields, 1_000))
         };
+        let text = text.replace(['\n', '\r', '\t'], " ");
         let quiet = HighlightStyle {
             color: Some(t.muted),
             ..Default::default()
@@ -569,6 +648,7 @@ fn clip(text: &str, most: usize) -> &str {
 const LEVEL: Pixels = px(78.);
 const SOURCE: Pixels = px(136.);
 const EDGE: Pixels = px(14.);
+const NEAR: usize = 1_000;
 const NARROW: Pixels = px(760.);
 const SMALL_WINDOW: Pixels = px(1000.);
 const LEAST: Pixels = px(1060.);
@@ -624,6 +704,7 @@ impl Focusable for LogTable {
 
 impl Render for LogTable {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.watch_edges(cx);
         let t = cx.theme().clone();
         let dated = match (
             self.lines().next(),
@@ -757,7 +838,10 @@ impl Render for LogTable {
                         .track_scroll(&self.scroll)
                         .size_full(),
                     )
-                    .child(Scrollbar::new("scrollbar", handle.clone())),
+                    .child(Scrollbar::new("scrollbar", handle.clone()).on_drag({
+                        let this = cx.entity();
+                        move |part, _, cx| this.update(cx, |this, cx| this.dragged(part, cx))
+                    })),
             )
             .when(scrolls, |view| {
                 view.child(

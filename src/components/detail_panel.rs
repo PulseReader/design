@@ -6,8 +6,8 @@ use gpui::{
 };
 
 use super::{
-    Button, Handler, IconButton, IconName, LogLine, Scrollbar, Splitter, column, level_name, note,
-    row,
+    Button, Handler, IconButton, IconName, LogLine, Scrollbar, Splitter, column, level_name,
+    log_table::element_key, note, row,
 };
 use crate::{ActiveTheme, Clock, format_json, has_term};
 
@@ -21,7 +21,7 @@ const COPIED_FOR: Duration = Duration::from_secs(2);
 
 #[derive(Default)]
 struct Copied {
-    line: Option<u64>,
+    line: Option<u128>,
     turn: usize,
 }
 
@@ -143,7 +143,9 @@ impl RenderOnce for DetailPanel {
         let copied = window.use_keyed_state("detail-copied", cx, |_, _| Copied::default());
         let just_copied = copied.read(cx).line == Some(id);
         let sideways = window
-            .use_keyed_state(("detail-sideways", id), cx, |_, _| ScrollHandle::new())
+            .use_keyed_state(("detail-sideways", element_key(id)), cx, |_, _| {
+                ScrollHandle::new()
+            })
             .read(cx)
             .clone();
 

@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use gpui::{
     Along, App, Axis, Bounds, DispatchPhase, ElementId, HitboxBehavior, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, RenderOnce, ScrollHandle, Window, canvas,
@@ -6,11 +8,14 @@ use gpui::{
 
 use crate::ActiveTheme;
 
+type OnDrag = Rc<dyn Fn(f32, &mut Window, &mut App)>;
+
 #[derive(IntoElement)]
 pub struct Scrollbar {
     id: ElementId,
     handle: ScrollHandle,
     axis: Axis,
+    on_drag: Option<OnDrag>,
 }
 
 impl Scrollbar {
@@ -21,7 +26,13 @@ impl Scrollbar {
             id: id.into(),
             handle,
             axis: Axis::Vertical,
+            on_drag: None,
         }
+    }
+
+    pub fn on_drag(mut self, on_drag: impl Fn(f32, &mut Window, &mut App) + 'static) -> Self {
+        self.on_drag = Some(Rc::new(on_drag));
+        self
     }
 
     pub fn horizontal(mut self) -> Self {
@@ -34,7 +45,7 @@ impl RenderOnce for Scrollbar {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let grab = window.use_keyed_state(self.id, cx, |_, _| None::<Pixels>);
         let (color, track) = (cx.theme().muted, cx.theme().chrome);
-        let (handle, axis) = (self.handle, self.axis);
+        let (handle, axis, on_drag) = (self.handle, self.axis, self.on_drag);
         canvas(
             |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
             move |bounds, hitbox, window, cx| {
@@ -69,9 +80,12 @@ impl RenderOnce for Scrollbar {
                 );
                 let scroll = {
                     let handle = handle.clone();
-                    move |to: Pixels, grabbed: Pixels, window: &mut Window| {
+                    move |to: Pixels, grabbed: Pixels, window: &mut Window, cx: &mut App| {
                         let part = ((to - grabbed - start) / travel).clamp(0., 1.);
                         handle.set_offset(handle.offset().apply_along(axis, |_| -range * part));
+                        if let Some(on_drag) = &on_drag {
+                            on_drag(part, window, cx);
+                        }
                         window.refresh();
                     }
                 };
@@ -90,7 +104,7 @@ impl RenderOnce for Scrollbar {
                             length / 2.
                         };
                         grab.update(cx, |grab, _| *grab = Some(grabbed));
-                        scroll(event.position.along(axis), grabbed, window);
+                        scroll(event.position.along(axis), grabbed, window, cx);
                         cx.stop_propagation();
                     }
                 });
@@ -100,7 +114,7 @@ impl RenderOnce for Scrollbar {
                         if phase == DispatchPhase::Capture
                             && let Some(grabbed) = *grab.read(cx)
                         {
-                            scroll(event.position.along(axis), grabbed, window);
+                            scroll(event.position.along(axis), grabbed, window, cx);
                             cx.stop_propagation();
                         }
                     }
