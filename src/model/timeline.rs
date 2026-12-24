@@ -1,4 +1,5 @@
 use super::clock::*;
+use super::dated::{dated, unpacked_name};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Bin {
@@ -50,10 +51,15 @@ pub fn ticks(start: Millis, end: Millis, most: usize, clock: Clock) -> Vec<(Mill
         .into_iter()
         .find(|s| (end - start) / s < most)
         .unwrap_or(((end - start) / most).max(1));
-    let first = (start + clock.offset).div_euclid(step) * step - clock.offset;
+    let first = clock.wall(start).div_euclid(step) * step;
+    let mut last = start - 1;
     (0..)
-        .map(|n| first + n * step)
-        .skip_while(|t| *t < start)
+        .map(|n| clock.from_wall(first + n * step))
+        .filter(move |t| {
+            let later = *t > last;
+            last = last.max(*t);
+            later
+        })
         .take_while(|t| *t < end)
         .map(|t| {
             let text = if step >= DAY {
@@ -110,6 +116,9 @@ impl Selection {
 }
 
 pub fn file_label(name: &str) -> &str {
+    if let Some(found) = dated(name).filter(|found| found.before_extension) {
+        return &name[found.base.len() - ".log".len()..];
+    }
     match name.find(".log") {
         Some(at) if at + 4 == name.len() => &name[at..],
         Some(at) => &name[at + 4..],
@@ -121,10 +130,10 @@ pub fn file_label(name: &str) -> &str {
 }
 
 pub fn rotation(name: &str) -> (&str, u32) {
-    let bare = [".gz", ".bz2", ".xz", ".zst"]
-        .iter()
-        .find_map(|ext| name.strip_suffix(ext))
-        .unwrap_or(name);
+    let bare = unpacked_name(name);
+    if dated(name).is_some() {
+        return (bare, 0);
+    }
     match bare.rsplit_once('.') {
         Some((stem, n))
             if !stem.is_empty()

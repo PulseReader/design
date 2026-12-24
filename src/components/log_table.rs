@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use super::{ColumnEdge, Icon, IconName, LevelBadge, Scrollbar, column, measure_width, row};
-use crate::{ActiveTheme, Clock, DAY, LevelSet, MINUTE, Millis, Severity, Theme};
+use crate::{ActiveTheme, Clock, LevelSet, MINUTE, Millis, Severity, Theme};
 
 actions!(
     pulse_log,
@@ -119,6 +119,11 @@ impl LogTable {
             scroll: UniformListScrollHandle::new(),
             focus_handle: cx.focus_handle().tab_index(0).tab_stop(true),
         }
+    }
+
+    pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        self.clock = clock;
+        cx.notify();
     }
 
     pub fn set_rows(&mut self, rows: Vec<LogRow>, cx: &mut Context<Self>) {
@@ -628,8 +633,7 @@ impl Render for LogTable {
             }),
         ) {
             (Some(first), Some(last)) => {
-                (first.at + self.clock.offset).div_euclid(DAY)
-                    != (last.at + self.clock.offset).div_euclid(DAY)
+                self.clock.day_number(first.at) != self.clock.day_number(last.at)
             }
             _ => false,
         };

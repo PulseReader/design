@@ -1,7 +1,9 @@
 mod button;
 mod choice;
+mod color_picker;
 mod detail_panel;
 mod dialog;
+mod feedback;
 mod file_sets;
 mod format;
 mod frame;
@@ -23,11 +25,14 @@ mod sources;
 mod text_input;
 mod time_range;
 mod timeline;
+mod zone_switch;
 
 pub use button::*;
 pub use choice::*;
+pub use color_picker::*;
 pub use detail_panel::*;
 pub use dialog::*;
+pub use feedback::*;
 pub use file_sets::*;
 pub use format::*;
 pub use frame::*;
@@ -49,6 +54,7 @@ pub use sources::*;
 pub use text_input::*;
 pub use time_range::*;
 pub use timeline::*;
+pub use zone_switch::*;
 
 use std::rc::Rc;
 
@@ -72,6 +78,8 @@ pub(crate) fn bind_keys(cx: &mut App) {
     resize::bind_keys(cx);
     detail_panel::bind_keys(cx);
     dialog::bind_keys(cx);
+    color_picker::bind_keys(cx);
+    feedback::bind_keys(cx);
 }
 
 pub(crate) fn focus_ring(color: Hsla) -> Vec<BoxShadow> {

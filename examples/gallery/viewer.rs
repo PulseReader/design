@@ -13,7 +13,6 @@ use crate::{
     store::{Opened, Store, UNMAPPED},
 };
 
-const CLOCK: Clock = Clock::UTC;
 const BIN: Millis = 2 * MINUTE;
 
 struct Open {
@@ -28,6 +27,7 @@ pub struct Viewer {
     generator: Generator,
     search: Entity<SearchBar>,
     range: Entity<TimeRange>,
+    zone: Entity<ZoneSwitch>,
     timeline: Entity<Timeline>,
     table: Entity<LogTable>,
     hidden_files: HashSet<SharedString>,
@@ -50,8 +50,13 @@ impl Viewer {
         let mut generator = Generator::new();
         let lines: Vec<_> = generator.history().into_iter().map(Rc::new).collect();
         let now = lines.last().map_or(START, |line| line.at);
-        let range = cx.new(|cx| TimeRange::new(START, now, CLOCK, window, cx));
-        let search = cx.new(|cx| SearchBar::new(window, cx).leading(range.clone()));
+        let range = cx.new(|cx| TimeRange::new(START, now, Clock::UTC, window, cx));
+        let zone = cx.new(|_| ZoneSwitch::new(Clock::UTC, now));
+        let search = cx.new(|cx| {
+            SearchBar::new(window, cx)
+                .leading(range.clone())
+                .leading(zone.clone())
+        });
         search.update(cx, |search, cx| {
             search.set_history(
                 QueryHistory {
@@ -63,8 +68,8 @@ impl Viewer {
                 cx,
             )
         });
-        let timeline = cx.new(|_| Timeline::new(CLOCK));
-        let table = cx.new(|cx| LogTable::new(CLOCK, cx));
+        let timeline = cx.new(|_| Timeline::new(Clock::UTC));
+        let table = cx.new(|cx| LogTable::new(Clock::UTC, cx));
         let subscriptions = vec![
             cx.subscribe(&search, |this, _, event, cx| match event {
                 SearchBarEvent::Changed => this.refilter(cx),
@@ -85,6 +90,9 @@ impl Viewer {
                     this.refilter(cx);
                 },
             ),
+            cx.subscribe(&zone, |this, _, ZoneSwitchEvent::Changed(clock), cx| {
+                this.set_clock(*clock, cx)
+            }),
             cx.subscribe(&table, |_, _, _, cx| cx.notify()),
             cx.subscribe(&store, |this, _, _: &Opened, cx| this.load(cx)),
             cx.observe(&store, |_, _, cx| cx.notify()),
@@ -110,6 +118,7 @@ impl Viewer {
             generator,
             search,
             range,
+            zone,
             timeline,
             table,
             hidden_files: HashSet::new(),
@@ -126,6 +135,11 @@ impl Viewer {
         };
         this.load(cx);
         this
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |search, cx| search.start_search(window, cx));
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -201,11 +215,22 @@ impl Viewer {
             .update(cx, |timeline, cx| timeline.set_selection(selection, cx));
     }
 
+    fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        self.range
+            .update(cx, |range, cx| range.set_clock(clock, cx));
+        self.timeline
+            .update(cx, |timeline, cx| timeline.set_clock(clock, cx));
+        self.table
+            .update(cx, |table, cx| table.set_clock(clock, cx));
+        cx.notify();
+    }
+
     fn receive(&mut self, cx: &mut Context<Self>) {
         let line = Rc::new(self.generator.next());
         self.lines.push(line.clone());
         let now = self.now();
         self.range.update(cx, |range, _| range.set_span(START, now));
+        self.zone.update(cx, |zone, cx| zone.set_now(now, cx));
         self.refresh_timeline(cx);
         if self.is_open(&line) && !self.table.read(cx).is_following() {
             self.missed += 1;
@@ -623,7 +648,7 @@ impl Render for Viewer {
                                     .when_some(selected, |this, line| {
                                         let (search, viewer) = (self.search.clone(), cx.entity());
                                         this.child(
-                                            DetailPanel::new(line, CLOCK)
+                                            DetailPanel::new(line, self.zone.read(cx).clock())
                                                 .width(self.detail_width)
                                                 .most(detail_most)
                                                 .on_resize(cx.listener(

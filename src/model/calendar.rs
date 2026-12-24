@@ -67,7 +67,7 @@ impl RangeDraft {
 
     pub fn pick(&mut self, day: Day, now: Millis, clock: Clock) {
         let end_of =
-            |day: Day| (day < clock.day_number(now)).then(|| clock.start_of(day) + DAY - SECOND);
+            |day: Day| (day < clock.day_number(now)).then(|| clock.start_of(day + 1) - SECOND);
         let first = clock.day_number(self.from);
         if !self.picking {
             self.from = clock.start_of(day);

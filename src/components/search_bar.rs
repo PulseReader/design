@@ -57,7 +57,7 @@ pub struct SearchBar {
     history: QueryHistory,
     menu_open: bool,
     closed_by: ClosedBy,
-    leading: Option<AnyView>,
+    leading: Vec<AnyView>,
     _input: Subscription,
 }
 
@@ -91,14 +91,20 @@ impl SearchBar {
             history: QueryHistory::default(),
             menu_open: false,
             closed_by: ClosedBy::default(),
-            leading: None,
+            leading: Vec::new(),
             _input: subscription,
         }
     }
 
     pub fn leading(mut self, view: impl Into<AnyView>) -> Self {
-        self.leading = Some(view.into());
+        self.leading.push(view.into());
         self
+    }
+
+    pub fn start_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.input.focus_handle(cx), cx);
+        self.input
+            .update(cx, |input, cx| input.select_everything(window, cx));
     }
 
     pub fn options(&self) -> &SearchOptions {

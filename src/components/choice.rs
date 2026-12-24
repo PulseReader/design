@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, IntoElement, RenderOnce, Role, SharedString, Toggled, Window, div, prelude::*,
-    px, transparent_black,
+    App, ElementId, FontWeight, IntoElement, RenderOnce, Role, SharedString, Toggled, Window, div,
+    prelude::*, px, transparent_black,
 };
 
 use super::{Handler, Icon, IconName, KeyboardFocus, column, note, row};
@@ -142,6 +142,7 @@ pub struct Radio {
     label: SharedString,
     note: Option<SharedString>,
     boxed: bool,
+    strong: bool,
     on_select: Option<Handler<()>>,
 }
 
@@ -153,6 +154,7 @@ impl Radio {
             label: label.into(),
             note: None,
             boxed: false,
+            strong: false,
             on_select: None,
         }
     }
@@ -164,6 +166,11 @@ impl Radio {
 
     pub fn boxed(mut self) -> Self {
         self.boxed = true;
+        self
+    }
+
+    pub fn strong(mut self) -> Self {
+        self.strong = true;
         self
     }
 
@@ -214,7 +221,11 @@ impl RenderOnce for Radio {
             .child(
                 column()
                     .min_w_0()
-                    .child(self.label)
+                    .child(
+                        div()
+                            .when(self.strong, |this| this.font_weight(FontWeight::MEDIUM))
+                            .child(self.label),
+                    )
                     .children(self.note.map(|text| note(text, cx).text_size(px(13.)))),
             )
             .when_some(self.on_select, |this, on_select| {

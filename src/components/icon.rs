@@ -18,6 +18,7 @@ pub enum IconName {
     Move,
     Trash,
     Copy,
+    Help,
 }
 
 impl IconName {
@@ -59,6 +60,9 @@ impl IconName {
             ),
             Self::Copy => icon!(
                 r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 5.5h8v8h-8zM10.5 5.5v-3h-8v8h3"/></g>"#
+            ),
+            Self::Help => icon!(
+                r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6.5"/><path d="M6.2 6.2a1.9 1.9 0 0 1 3.6.8c0 1.3-1.8 1.6-1.8 2.8M8 11.6v.1"/></g>"#
             ),
             Self::Trash => icon!(
                 r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M6 4V2h4v2M3.5 4l.7 10h7.6l.7-10M6.6 7v4.2M9.4 7v4.2"/></g>"#

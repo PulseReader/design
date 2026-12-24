@@ -131,6 +131,13 @@ impl RenderOnce for DetailPanel {
             .into_iter()
             .chain(line.fields.iter().cloned())
             .collect();
+        let (time, zone) = (self.clock.time(line.at), self.clock.zone_name(line.at));
+        let place = if self.clock.is_local() {
+            let day = self.clock.day(line.at);
+            format!("{} at {day}, {time} {zone}", line.file)
+        } else {
+            format!("{} at {time} {zone}", line.file)
+        };
         let raw = line.raw.clone();
         let id = line.id;
         let copied = window.use_keyed_state("detail-copied", cx, |_, _| Copied::default());
@@ -165,10 +172,7 @@ impl RenderOnce for DetailPanel {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child(line.message.clone()),
                     )
-                    .child(note(
-                        format!("{} at {}", line.file, self.clock.time(line.at)),
-                        cx,
-                    )),
+                    .child(note(place, cx)),
             )
             .when_some(on_close.clone(), |this, on_close| {
                 this.child(

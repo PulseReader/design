@@ -1,8 +1,8 @@
 use std::collections::HashSet;
 
 use gpui::{
-    Context, Entity, EventEmitter, FocusHandle, SharedString, Subscription, Window, div,
-    prelude::*, px,
+    Context, Entity, EventEmitter, FocusHandle, FontWeight, SharedString, Subscription, Window,
+    div, prelude::*, px,
 };
 use pulse_design::*;
 
@@ -12,12 +12,17 @@ use crate::{
     store::{Store, UNMAPPED},
 };
 
+const REPOSITORY: &str = "[YOUR REPO]";
+
 pub struct Home {
     store: Entity<Store>,
     find: Entity<TextInput>,
     folded: HashSet<usize>,
     creating: Option<Entity<ProjectForm>>,
     asking: Option<Entity<ConfirmDialog>>,
+    reporting: Option<Entity<FeedbackDialog>>,
+    draft: Feedback,
+    sent: Option<SharedString>,
     undo: FocusHandle,
     moving: Option<usize>,
     _form: Option<Subscription>,
@@ -44,6 +49,9 @@ impl Home {
             folded: HashSet::new(),
             creating: None,
             asking: None,
+            reporting: None,
+            draft: Feedback::default(),
+            sent: None,
             undo: cx.focus_handle(),
             moving: None,
             _form: None,
@@ -54,6 +62,7 @@ impl Home {
     fn close_forms(&mut self, cx: &mut Context<Self>) {
         self.creating = None;
         self.asking = None;
+        self.reporting = None;
         self.moving = None;
         self._form = None;
         cx.notify();
@@ -108,6 +117,32 @@ impl Home {
             this.close_forms(cx);
         }));
         self.asking = Some(dialog);
+    }
+
+    fn start_report(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_forms(cx);
+        let draft = self.draft.clone();
+        let dialog = cx.new(|cx| FeedbackDialog::new(REPOSITORY, draft, window, cx));
+        self._form = Some(cx.subscribe(&dialog, |this, _, event, cx| {
+            match event {
+                FeedbackDialogEvent::Submitted(feedback) => {
+                    let (kind, title) = (feedback.kind, &feedback.title);
+                    let text = format!(
+                        "{} “{title}” was created as issue [#NUMBER] in {REPOSITORY} on GitHub.",
+                        kind.name()
+                    );
+                    this.sent = Some(text.into());
+                    this.draft = Feedback {
+                        kind,
+                        include_details: feedback.include_details,
+                        ..Feedback::default()
+                    };
+                }
+                FeedbackDialogEvent::Cancelled(draft) => this.draft = draft.clone(),
+            }
+            this.close_forms(cx);
+        }));
+        self.reporting = Some(dialog);
     }
 
     fn on_project(&mut self, project: usize, event: ProjectEvent, cx: &mut Context<Self>) {
@@ -289,6 +324,14 @@ impl Render for Home {
                 Header::new("PulseReader")
                     .leading(Logo::new())
                     .child(Button::new("states", "Problems").quiet().on_click(go(Screen::States)))
+                    .child(
+                        div().font_weight(FontWeight::MEDIUM).child(
+                            Button::new("help", "Help and feedback")
+                                .quiet()
+                                .icon(IconName::Help)
+                                .on_click(cx.listener(|this, _, window, cx| this.start_report(window, cx))),
+                        ),
+                    )
                     .child(theme_button(cx))
                     .when(any, |this| this.child(Button::new("add", "Add source").icon(IconName::Plus).primary().on_click(go(Screen::Connect)))),
             )
@@ -346,6 +389,23 @@ impl Render for Home {
                                     }))),
                             )
                         })
+                        .when_some(self.sent.clone(), |this, text| {
+                            this.child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(14.))
+                                    .px(px(14.))
+                                    .py(px(8.))
+                                    .bg(t.band)
+                                    .rounded(px(6.))
+                                    .child(div().flex_1().min_w_0().child(text))
+                                    .child(Button::new("dismiss", "Dismiss").link().on_click(cx.listener(|this, _, _, cx| {
+                                        this.sent = None;
+                                        cx.notify();
+                                    }))),
+                            )
+                        })
                         .children(sections)
                         .when(none, |this| {
                             this.child(format!("No project, source or server has “{}” in its name.", self.find.read(cx).text()))
@@ -367,5 +427,6 @@ impl Render for Home {
                 ),
             )
             .children(self.asking.clone())
+            .children(self.reporting.clone())
     }
 }

@@ -71,6 +71,11 @@ impl Timeline {
         cx.notify();
     }
 
+    pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        self.clock = clock;
+        cx.notify();
+    }
+
     pub fn selection(&self) -> Selection {
         self.selection
     }

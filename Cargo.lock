@@ -3833,6 +3833,7 @@ version = "0.1.0"
 dependencies = [
  "gpui",
  "gpui_platform",
+ "jiff",
  "regex",
  "serde_json",
  "unicode-segmentation",
@@ -6716,3 +6717,7 @@ dependencies = [
  "syn 3.0.10",
  "winnow 1.0.5",
 ]
+
+[[patch.unused]]
+name = "pulse_core"
+version = "0.1.0"

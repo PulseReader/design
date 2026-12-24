@@ -13,6 +13,22 @@ cargo run --example gallery -- viewer --dark
 
 The gallery rebuilds each screen of the design from these components with made-up logs. Screens: `home`, `connect`, `files`, `viewer`, `settings`, `states`.
 
+It follows the system's light or dark setting. `--light` or `--dark` keeps one.
+
+## On a Mac
+
+`app::install(cx)` adds the menu bar and these shortcuts. Elsewhere Ctrl stands in for ⌘.
+
+| Shortcut | Does |
+|---|---|
+| ⌘F | Find |
+| ⌘, | Settings |
+| ⌘W | Close the window; the app stays in the Dock |
+| ⌘Q | Quit |
+| ⌘M | Minimize |
+| ⌘H, ⌥⌘H | Hide PulseReader, hide the others |
+| ⌃⌘F | Full screen |
+
 GPUI follows the latest stable Rust; Rust 1.97 is too old for 0.3.0. If the Mac build says the Metal compiler is missing, install Xcode, or add `runtime_shaders` to the `gpui_platform` features in `Cargo.toml`.
 
 For the design's fonts, see [assets/fonts](assets/fonts/README.md).
@@ -29,6 +45,7 @@ gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 ```rust,ignore
 gpui_platform::application().run(|cx| {
     pulse_design::init(false, cx); // true for the dark theme
+    pulse_design::app::install(cx);
     // open a window whose root view returns AppFrame::new().child(…)
 });
 ```
@@ -73,11 +90,11 @@ Elements are built fresh in `render`, take `on_…` handlers, and leave the stat
 | For | Elements | Entities |
 |---|---|---|
 | Any screen | `AppFrame`, `Header` (with tabs), `StatusBar`, `PageTitle`, `Field`, `Button`, `IconButton`, `Checkbox`, `Radio`, `Select`, `Icon`, `Logo`, `Scrollbar`, `Splitter` | `TextInput` |
-| Viewer | `Sidebar`, `SourceTree`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `Timeline`, `LogTable` |
-| Your sources | `ProjectHeading`, `SourceRow`, `Chip` | `ProjectForm`, `ConfirmDialog` |
+| Viewer | `Sidebar`, `SourceTree`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `ZoneSwitch`, `Timeline`, `LogTable` |
+| Your sources | `ProjectHeading`, `SourceRow`, `Chip` | `ProjectForm`, `ConfirmDialog`, `FeedbackDialog` |
 | Add source | `Select::field` with a New project command, `side_panel`, `NavItem`, `Message`, `CodeBox` | `ProjectForm` |
 | Choose logs | `FileSetTable` | |
-| Project settings | `FormatSample`, `FieldTable` | `ProjectDetails`, `LevelEditor` |
+| Project settings | `FormatSample`, `FieldTable` | `ProjectDetails`, `LevelEditor`, `ColorPicker` |
 | Problems | `Banner`, `Footnote`, `Message` | |
 
 `model` holds the rules with no GPUI in them, and has tests: severity levels, project names, saved and recent searches, date ranges and calendar months, `field=value` search terms, match finding, timeline bars and labels, rotated file names, times, and JSON formatting.
@@ -92,5 +109,9 @@ Your app also keeps things between runs. The gallery only holds them in memory.
 
 - **Levels:** each project has its own. Store them when `LevelEditorEvent::Saved` arrives. When a project is opened, set the `LevelSet` global to its levels, then call `LevelEditor::set_project`.
 - **Searches:** store `SearchBar::history` when `SearchBarEvent::HistoryChanged` arrives, and give it back with `set_history` at startup.
+- **Time zone:** when `ZoneSwitchEvent::Changed` arrives, pass its `Clock` to `set_clock` on `TimeRange`, `Timeline` and `LogTable`, and to `DetailPanel::new`. Store the choice and give it back to `ZoneSwitch::new`. `Clock::LOCAL` follows this computer's time zone, including summer time.
 - **Panel and column sizes:** `Sidebar` and `DetailPanel` report the width they were dragged to, and you pass it back in. For the log's columns, store `LogTable::columns` when `LogTableEvent::ColumnsResized` arrives, and give it back with `set_columns`.
 - **Projects and sources:** the components draw them and report what was clicked. The design keeps one project, UnMapped, that can't be deleted and takes in the sources of deleted projects; `store.rs` shows how. Ask with a `ConfirmDialog` when `SourceEvent::Remove` arrives.
+- **Feedback:** `FeedbackDialog` collects a bug report or a request for help; it sends nothing. Create the GitHub issue when `FeedbackDialogEvent::Submitted` arrives, with `FeedbackKind::label` as its label, and add version and system details only if `include_details` is on. `Cancelled` carries the draft, so you can open the dialog with it next time.
+
+`TextInput::rows(5)` makes a text box that wraps and takes several lines. Enter adds a line there instead of submitting.

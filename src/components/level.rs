@@ -6,17 +6,21 @@ use gpui::{
 };
 
 use super::{Handler, KeyboardFocus};
-use crate::{ActiveTheme, Level, Theme, paint};
+use crate::{ActiveTheme, Level, Theme, fill, paint};
 
 pub fn level_color(level: &Level, theme: &Theme) -> Hsla {
     rgb(paint(level.color, theme.dark)).into()
+}
+
+pub fn level_swatch(level: &Level, theme: &Theme) -> Hsla {
+    rgb(fill(level.color, theme.dark).0).into()
 }
 
 #[derive(IntoElement)]
 pub struct LevelBadge {
     name: SharedString,
     color: Option<Hsla>,
-    filled: bool,
+    back: Option<Hsla>,
     strong: bool,
 }
 
@@ -24,8 +28,12 @@ impl LevelBadge {
     pub fn new(level: &Level, theme: &Theme) -> Self {
         Self {
             name: level.name.clone().into(),
-            color: Some(level_color(level, theme)),
-            filled: level.filled,
+            color: Some(if level.filled {
+                rgb(fill(level.color, theme.dark).1).into()
+            } else {
+                level_color(level, theme)
+            }),
+            back: level.filled.then(|| level_swatch(level, theme)),
             strong: level.filled || level.severity >= 30,
         }
     }
@@ -34,7 +42,7 @@ impl LevelBadge {
         Self {
             name: name.into(),
             color: None,
-            filled: false,
+            back: None,
             strong: false,
         }
     }
@@ -53,13 +61,8 @@ impl RenderOnce for LevelBadge {
             .line_height(px(18.))
             .font_family(t.mono_font.clone())
             .truncate()
-            .map(|this| {
-                if self.filled {
-                    this.bg(color).text_color(t.ground)
-                } else {
-                    this.text_color(color)
-                }
-            })
+            .text_color(color)
+            .when_some(self.back, |this, back| this.bg(back))
             .when(self.strong, |this| this.font_weight(FontWeight::SEMIBOLD))
             .child(self.name)
     }

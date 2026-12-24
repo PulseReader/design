@@ -62,8 +62,8 @@ impl Quick {
         (Self::Hours3, "Last 3 hours"),
         (Self::Hours6, "Last 6 hours"),
         (Self::Hours12, "Last 12 hours"),
-        (Self::Day, "Last 24 Hours"),
-        (Self::Days3, "Last 3 Days"),
+        (Self::Day, "Last 24 hours"),
+        (Self::Days3, "Last 3 days"),
         (Self::Everything, "Everything loaded"),
     ];
 }
@@ -135,6 +135,17 @@ impl TimeRange {
             self.quick = None;
             cx.notify();
         }
+    }
+
+    pub fn set_clock(&mut self, clock: Clock, cx: &mut Context<Self>) {
+        self.clock = clock;
+        if let Some(picker) = &mut self.picker {
+            let (_, last) = picker.draft.days(self.now, clock);
+            picker.month = Month::of(last);
+            picker.cursor = last;
+        }
+        self.show_times(cx);
+        cx.notify();
     }
 
     pub fn set_span(&mut self, start: Millis, now: Millis) {

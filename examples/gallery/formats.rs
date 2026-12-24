@@ -198,11 +198,13 @@ impl Settings {
     pub fn new(store: Entity<Store>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sample = cx.new(|cx| {
             TextInput::new("Try a line", window, cx)
+                .rows(2)
                 .mono()
                 .with_text(FORMATS[0].sample)
         });
         let pattern = cx.new(|cx| {
             TextInput::new("Pattern", window, cx)
+                .rows(2)
                 .mono()
                 .with_text(PATTERN)
         });
@@ -319,6 +321,18 @@ impl Settings {
             })
         });
         cx.notify();
+    }
+
+    fn finish(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let saved = self.editor.update(cx, |editor, cx| {
+            !editor.is_unsaved() || editor.save(window, cx)
+        });
+        if saved {
+            cx.emit(Go(Screen::Viewer));
+        } else {
+            self.section = Section::Levels;
+            cx.notify();
+        }
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
@@ -512,7 +526,7 @@ impl Render for Settings {
                         this.child(
                             Button::new("viewer", "Done")
                                 .primary()
-                                .on_click(cx.listener(|_, _, _, cx| cx.emit(Go(Screen::Viewer)))),
+                                .on_click(cx.listener(|this, _, window, cx| this.finish(window, cx))),
                         )
                     }),
             )

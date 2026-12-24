@@ -205,6 +205,22 @@ pub fn paint(color: u32, dark: bool) -> u32 {
     if dark { 0xFFFFFF } else { 0x000000 }
 }
 
+pub fn is_preset(color: u32) -> bool {
+    PALETTE.iter().any(|p| p.1 == color)
+}
+
+pub fn fill(color: u32, dark: bool) -> (u32, u32) {
+    if is_preset(color) {
+        return (paint(color, dark), if dark { 0x101D16 } else { 0xFFFFFF });
+    }
+    let text = if contrast(color, 0xFFFFFF) >= contrast(color, 0x000000) {
+        0xFFFFFF
+    } else {
+        0x000000
+    };
+    (color, text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -257,6 +273,29 @@ mod tests {
             "40 is already used by Error."
         );
         assert!(set.describe_place("-1").is_err());
+    }
+
+    #[test]
+    fn a_filled_level_keeps_the_exact_color() {
+        for r in (0..=255u32).step_by(51) {
+            for g in (0..=255u32).step_by(51) {
+                for b in (0..=255u32).step_by(51) {
+                    let color = (r << 16) | (g << 8) | b;
+                    for dark in [false, true] {
+                        let (back, text) = fill(color, dark);
+                        assert_eq!(back, color);
+                        assert!(contrast(back, text) >= 4.5, "{color:06X}");
+                    }
+                }
+            }
+        }
+        for (_, light, dark) in PALETTE {
+            for (is_dark, back) in [(false, light), (true, dark)] {
+                let filled = fill(light, is_dark);
+                assert_eq!(filled.0, back);
+                assert!(contrast(filled.0, filled.1) >= 4.5, "{light:06X}");
+            }
+        }
     }
 
     #[test]

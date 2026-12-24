@@ -4,10 +4,10 @@ use gpui::{
 };
 
 use super::{
-    Button, ButtonSize, Checkbox, Field, IconName, KeyboardFocus, LevelBadge, TextInput,
-    TextInputEvent, column, level_color, note, row,
+    Button, ButtonSize, Checkbox, ColorPicker, ColorPickerEvent, Field, IconName, KeyboardFocus,
+    LevelBadge, TextInput, TextInputEvent, column, level_swatch, note, row,
 };
-use crate::{ActiveTheme, Level, LevelSet, PALETTE, parse_hex, parse_severity};
+use crate::{ActiveTheme, Level, LevelSet, PALETTE, is_preset, paint, parse_severity};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LevelEditorEvent {
@@ -20,7 +20,7 @@ struct Row {
     built_in: bool,
     severity: Entity<TextInput>,
     name: Entity<TextInput>,
-    hex: Entity<TextInput>,
+    picker: Entity<ColorPicker>,
     _inputs: [Subscription; 3],
 }
 
@@ -124,10 +124,13 @@ impl LevelEditor {
             TextInput::new(format!("Name of {}", level.name), window, cx)
                 .with_text(level.name.clone())
         });
-        let hex = cx.new(|cx| {
-            TextInput::new(format!("Color code of {}", level.name), window, cx)
-                .mono()
-                .with_text(format!("#{:06X}", level.color))
+        let picker = cx.new(|cx| {
+            ColorPicker::new(
+                format!("Any other color for {}", level.name),
+                level.color,
+                window,
+                cx,
+            )
         });
         let on_edit = move |this: &mut Self,
                             _: Entity<TextInput>,
@@ -140,7 +143,12 @@ impl LevelEditor {
         let inputs = [
             cx.subscribe(&severity, on_edit),
             cx.subscribe(&name, on_edit),
-            cx.subscribe(&hex, on_edit),
+            cx.subscribe(
+                &picker,
+                move |this, _, ColorPickerEvent::Changed(color), cx| {
+                    this.edit(id, cx, |level| level.color = *color)
+                },
+            ),
         ];
         Row {
             id,
@@ -148,7 +156,7 @@ impl LevelEditor {
             level,
             severity,
             name,
-            hex,
+            picker,
             _inputs: inputs,
         }
     }
@@ -167,9 +175,6 @@ impl LevelEditor {
         if let Some(severity) = parse_severity(row.severity.read(cx).text()) {
             row.level.severity = severity;
         }
-        if let Some(color) = parse_hex(row.hex.read(cx).text()) {
-            row.level.color = color;
-        }
         self.edited(cx);
     }
 
@@ -183,8 +188,9 @@ impl LevelEditor {
     fn edit(&mut self, id: usize, cx: &mut Context<Self>, change: impl FnOnce(&mut Level)) {
         if let Some(row) = self.rows.iter_mut().find(|row| row.id == id) {
             change(&mut row.level);
-            let hex = format!("#{:06X}", row.level.color);
-            row.hex.update(cx, |input, cx| input.set_text(hex, cx));
+            let color = row.level.color;
+            row.picker
+                .update(cx, |picker, cx| picker.set_color(color, cx));
             self.edited(cx);
         }
     }
@@ -203,19 +209,16 @@ impl LevelEditor {
                     row.level.name
                 ));
             }
-            if parse_hex(row.hex.read(cx).text()).is_none() {
-                return Err(format!(
-                    "{} needs a color code such as #1D4DB8.",
-                    row.level.name
-                ));
-            }
         }
         LevelSet::new(self.rows.iter().map(|row| row.level.clone()).collect())
     }
 
-    fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn save(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         match self.checked(cx) {
-            Err(problem) => self.fail(problem, cx),
+            Err(problem) => {
+                self.fail(problem, cx);
+                false
+            }
             Ok(levels) => {
                 cx.set_global(levels.clone());
                 self.load(&levels, window, cx);
@@ -231,6 +234,7 @@ impl LevelEditor {
                 self.failed = false;
                 cx.emit(LevelEditorEvent::Saved(levels));
                 cx.refresh_windows();
+                true
             }
         }
     }
@@ -328,6 +332,21 @@ impl Render for LevelEditor {
         let t = cx.theme().clone();
         let empty = || div().into_any_element();
         let text = |text: &'static str| text.into_any_element();
+        for row in &self.rows {
+            let changed = paint(row.level.color, t.dark) != row.level.color;
+            let hint = (changed && !row.level.filled && !is_preset(row.level.color)).then(|| {
+                let (is, shown) = if t.dark {
+                    ("dark", "lighter")
+                } else {
+                    ("light", "darker")
+                };
+                format!(
+                    "Too {is} for plain text, so it shows {shown}. Tick Filled to use it exactly."
+                )
+                .into()
+            });
+            row.picker.update(cx, |picker, _| picker.set_hint(hint));
+        }
         let (hint, hint_color) = match self.hint(cx) {
             Ok(hint) => (hint, t.muted),
             Err(problem) => (problem, t.error),
@@ -338,7 +357,7 @@ impl Render for LevelEditor {
             .map(|item| {
                 let id = item.id;
                 let level = &item.level;
-                let color: Hsla = level_color(level, &t);
+                let color: Hsla = level_swatch(level, &t);
                 let open = self.open == Some(id);
                 let key = |part: &'static str| ElementId::from((part, id));
                 let swatch = row()
@@ -436,8 +455,7 @@ impl Render for LevelEditor {
                                             }))
                                     },
                                 ))
-                                .child(div().ml(px(8.)).child("Any other color"))
-                                .child(div().w(px(104.)).child(item.hex.clone())),
+                                .child(div().ml(px(8.)).child(item.picker.clone())),
                         )
                     })
             })
@@ -514,7 +532,9 @@ impl Render for LevelEditor {
                         Button::new("save", "Save levels")
                             .primary()
                             .size(ButtonSize::Large)
-                            .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save(window, cx);
+                            })),
                     )
                     .child(
                         Button::new("reset", "Reset to defaults")
