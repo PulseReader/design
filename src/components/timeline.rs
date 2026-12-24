@@ -1,10 +1,10 @@
 use gpui::{
     App, Bounds, Context, CursorStyle, DispatchPhase, EventEmitter, FontWeight, HitboxBehavior,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, SharedString, Window,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Role, SharedString, Window,
     canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
-use super::{column, level_color, measure_width, row};
+use super::{Icon, IconName, KeyboardFocus, column, level_color, measure_width, row};
 use crate::{ActiveTheme, Bin, Clock, ERROR_SEVERITY, LevelSet, Millis, Selection, ticks};
 
 const LANE: Pixels = px(40.);
@@ -32,6 +32,7 @@ pub struct TimelineLane {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimelineEvent {
     Changed(Selection),
+    Folded(bool),
 }
 
 pub struct Timeline {
@@ -42,6 +43,7 @@ pub struct Timeline {
     clock: Clock,
     drag: Option<Millis>,
     width: Pixels,
+    open: bool,
 }
 
 impl EventEmitter<TimelineEvent> for Timeline {}
@@ -56,7 +58,13 @@ impl Timeline {
             clock,
             drag: None,
             width: px(0.),
+            open: true,
         }
+    }
+
+    pub fn set_open(&mut self, open: bool, cx: &mut Context<Self>) {
+        self.open = open;
+        cx.notify();
     }
 
     pub fn set_lanes(&mut self, lanes: Vec<TimelineLane>, cx: &mut Context<Self>) {
@@ -243,17 +251,41 @@ impl Render for Timeline {
         .left_0()
         .size_full();
 
-        div()
+        let open = self.open;
+        let fold = row()
+            .id("timeline-fold")
+            .role(Role::Button)
+            .aria_label("Timeline")
+            .aria_expanded(open)
+            .keyboard_focus(&t)
+            .cursor_pointer()
+            .w_full()
+            .gap(px(8.))
+            .px(px(14.))
+            .py(px(5.))
+            .text_size(px(13.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.open = !this.open;
+                this.drag = None;
+                cx.emit(TimelineEvent::Folded(this.open));
+                cx.notify();
+            }))
+            .child(
+                Icon::new(if open {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                })
+                .size(px(12.)),
+            )
+            .child(div().font_weight(FontWeight::MEDIUM).child("Timeline"));
+        let body = div()
             .flex()
             .flex_none()
             .w_full()
             .px(px(14.))
-            .pt(px(10.))
+            .pt(px(4.))
             .pb(px(6.))
-            .bg(t.chrome)
-            .border_t_1()
-            .border_b_1()
-            .border_color(t.line)
             .relative()
             .child({
                 let this = cx.entity();
@@ -326,7 +358,16 @@ impl Render for Timeline {
                             .child(drag),
                     )
                     .child(self.axis(most, cx)),
-            )
+            );
+        column()
+            .flex_none()
+            .w_full()
+            .bg(t.chrome)
+            .border_t_1()
+            .border_b_1()
+            .border_color(t.line)
+            .child(fold)
+            .when(open, |this| this.child(body))
     }
 }
 

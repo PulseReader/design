@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{
     Button, Handler, IconButton, IconName, LogLine, Scrollbar, Splitter, column, level_name,
-    log_table::element_key, note, row,
+    log_table::clip, log_table::element_key, note, row,
 };
 use crate::{ActiveTheme, Clock, format_json, has_term};
 
@@ -97,6 +97,10 @@ impl DetailPanel {
     }
 }
 
+const SHOWN: usize = 20_000;
+const HEADING: usize = 300;
+const VALUE: usize = 4_000;
+
 impl RenderOnce for DetailPanel {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let original = window.use_keyed_state("detail-original", cx, |_, _| false);
@@ -106,13 +110,17 @@ impl RenderOnce for DetailPanel {
         let json = format_json(&line.raw);
         let pretty = json.is_some() && !show_original;
         let body = match json.as_ref().filter(|_| pretty) {
-            None => StyledText::new(line.raw.clone()),
+            None => StyledText::new(clip(&line.raw, SHOWN).to_string()),
             Some(parts) => {
                 let mut text = String::new();
                 let mut keys = Vec::new();
                 for part in parts {
+                    if text.len() >= SHOWN {
+                        break;
+                    }
+                    let part_text = clip(&part.text, SHOWN);
                     let start = text.len();
-                    text.push_str(&part.text);
+                    text.push_str(part_text);
                     if part.is_key {
                         keys.push((
                             start..text.len(),
@@ -139,6 +147,7 @@ impl RenderOnce for DetailPanel {
             format!("{} at {time} {zone}", line.file)
         };
         let raw = line.raw.clone();
+        let cut = raw.len() > SHOWN;
         let id = line.id;
         let copied = window.use_keyed_state("detail-copied", cx, |_, _| Copied::default());
         let just_copied = copied.read(cx).line == Some(id);
@@ -172,7 +181,7 @@ impl RenderOnce for DetailPanel {
                             .text_size(px(16.))
                             .line_height(px(21.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(line.message.clone()),
+                            .child(clip(&line.message, HEADING).to_string()),
                     )
                     .child(note(place, cx)),
             )
@@ -219,7 +228,7 @@ impl RenderOnce for DetailPanel {
                                     .min_w_0()
                                     .font_family(t.mono_font.clone())
                                     .text_size(px(12.))
-                                    .child(value.clone()),
+                                    .child(clip(&value, VALUE).to_string()),
                             )
                             .when_some(on_filter, |this, on_filter| {
                                 let action = if applied { "Remove" } else { "Filter" };
@@ -325,7 +334,13 @@ impl RenderOnce for DetailPanel {
                             .child(div().flex_none().child(body)),
                     )
                     .child(Scrollbar::new("written-bar", sideways.clone()).horizontal()),
-            );
+            )
+            .when(cut, |this| {
+                this.child(note(
+                    "Only the start of this line is shown. Copy gives all of it.",
+                    cx,
+                ))
+            });
         let around = self.on_around.map(|on_around| {
             row().child(
                 Button::new("around", "Show 1 minute around this")

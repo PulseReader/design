@@ -724,6 +724,15 @@ impl Render for Files {
                                                 FileSetEvent::Expand { set, open } => {
                                                     this.sets[seen[set]].0.open = open
                                                 }
+                                                FileSetEvent::ToggleAll { on } => {
+                                                    for &ix in &seen {
+                                                        this.sets[ix]
+                                                            .0
+                                                            .files
+                                                            .iter_mut()
+                                                            .for_each(|f| f.on = on);
+                                                    }
+                                                }
                                                 FileSetEvent::ToggleSet { set, on } => this.sets
                                                     [seen[set]]
                                                     .0

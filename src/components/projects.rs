@@ -164,6 +164,7 @@ pub struct SourceRow {
     status: SharedString,
     connected: bool,
     remote: bool,
+    idle: bool,
     selected: bool,
     can_move: bool,
     targets: Option<Vec<SharedString>>,
@@ -185,6 +186,7 @@ impl SourceRow {
             status: SharedString::default(),
             connected: false,
             remote: false,
+            idle: false,
             selected: false,
             can_move: false,
             targets: None,
@@ -207,6 +209,11 @@ impl SourceRow {
 
     pub fn remote(mut self, remote: bool) -> Self {
         self.remote = remote;
+        self
+    }
+
+    pub fn idle(mut self, idle: bool) -> Self {
+        self.idle = idle;
         self
     }
 
@@ -255,7 +262,8 @@ impl RenderOnce for SourceRow {
         let live = self.connected;
         let full = format!("{} on {}", self.name, self.place);
         let on_select = self.on_event.clone();
-        let link = if live { "Disconnect" } else { "Connect" };
+        let up = live && !self.idle;
+        let link = if up { "Disconnect" } else { "Connect" };
 
         column()
             .w_full()
@@ -278,27 +286,28 @@ impl RenderOnce for SourceRow {
                         )
                     }))
                     .child(
-                        share(1.)
-                            .min_w(px(130.))
+                        share(2.2)
+                            .min_w(px(160.))
                             .child(row().font_weight(FontWeight::SEMIBOLD).map(|this| {
                                 if live {
                                     this.child(
-                                        div().ml(px(-5.)).my(px(-3.)).child(
+                                        div().min_w_0().ml(px(-5.)).my(px(-3.)).child(
                                             Button::new(id(1), self.name.clone())
                                                 .link()
                                                 .underlined()
+                                                .wraps()
                                                 .aria_label(format!("Open only {full}"))
                                                 .on_click(send(SourceEvent::Open)),
                                         ),
                                     )
                                 } else {
-                                    this.child(div().truncate().child(self.name.clone()))
+                                    this.child(div().min_w_0().child(self.name.clone()))
                                 }
                             }))
                             .child(note(self.note, cx).truncate().text_size(px(13.))),
                     )
                     .child(
-                        share(1.9)
+                        share(1.7)
                             .flex()
                             .items_center()
                             .gap(px(12.))
@@ -326,13 +335,13 @@ impl RenderOnce for SourceRow {
                                         Button::new(id(2), link)
                                             .faint()
                                             .aria_label(format!("{link} {full}"))
-                                            .on_click(send(SourceEvent::Connect(!live))),
+                                            .on_click(send(SourceEvent::Connect(!up))),
                                     ),
                                 )
                             }),
                     )
                     .child(
-                        share(1.8)
+                        share(1.2)
                             .flex()
                             .flex_wrap()
                             .items_center()

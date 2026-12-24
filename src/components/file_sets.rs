@@ -32,20 +32,30 @@ pub enum FileSetEvent {
     Expand { set: usize, open: bool },
     ToggleSet { set: usize, on: bool },
     ToggleFile { set: usize, file: usize, on: bool },
+    ToggleAll { on: bool },
 }
 
 #[derive(IntoElement)]
 pub struct FileSetTable {
     sets: Vec<FileSet>,
+    all: Check,
     on_event: Option<Handler<FileSetEvent>>,
 }
 
 impl FileSetTable {
     pub fn new(sets: Vec<FileSet>) -> Self {
+        let files = || sets.iter().flat_map(|set| &set.files);
+        let all = Check::of(files().filter(|file| file.on).count(), files().count());
         Self {
             sets,
+            all,
             on_event: None,
         }
+    }
+
+    pub fn all(mut self, all: Check) -> Self {
+        self.all = all;
+        self
     }
 
     pub fn on_event(mut self, f: impl Fn(&FileSetEvent, &mut Window, &mut App) + 'static) -> Self {
@@ -81,10 +91,16 @@ impl RenderOnce for FileSetTable {
                 }
             }
         };
+        let every = send.clone();
+        let heading = Checkbox::new("every-file", self.all)
+            .label("Select all")
+            .on_change(move |on, window, cx| {
+                every(FileSetEvent::ToggleAll { on: *on }, window, cx)
+            });
         column()
             .w_full()
             .child(
-                columns("Log", "Covers", "Size", "Format")
+                columns(heading, "Covers", "Size", "Format")
                     .py(px(6.))
                     .text_size(px(13.))
                     .text_color(t.muted)

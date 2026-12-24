@@ -39,6 +39,7 @@ pub struct Button {
     current: bool,
     faint: bool,
     underlined: bool,
+    wraps: bool,
     menu: Option<bool>,
     icon: Option<IconName>,
     red: bool,
@@ -60,6 +61,7 @@ impl Button {
             current: false,
             faint: false,
             underlined: false,
+            wraps: false,
             menu: None,
             icon: None,
             red: false,
@@ -118,6 +120,11 @@ impl Button {
 
     pub fn underlined(mut self) -> Self {
         self.underlined = true;
+        self
+    }
+
+    pub fn wraps(mut self) -> Self {
+        self.wraps = true;
         self
     }
 
@@ -198,7 +205,13 @@ impl RenderOnce for Button {
                 Role::Button
             })
             .aria_label(self.aria_label.unwrap_or_else(|| self.label.clone()))
-            .flex_none()
+            .map(|this| {
+                if self.wraps {
+                    this.min_w_0()
+                } else {
+                    this.flex_none().whitespace_nowrap()
+                }
+            })
             .px(x)
             .py(y)
             .rounded(px(5.))
@@ -206,7 +219,6 @@ impl RenderOnce for Button {
             .border_color(border)
             .bg(fill)
             .text_color(text)
-            .whitespace_nowrap()
             .when(
                 self.current || (self.kind != ButtonKind::Quiet && self.kind != ButtonKind::Link),
                 |this| this.font_weight(FontWeight::MEDIUM),

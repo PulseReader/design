@@ -473,7 +473,13 @@ impl LogTable {
     }
 
     fn scrolled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if event.delta.pixel_delta(window.line_height()).y > px(0.) {
+        let delta = event.delta.pixel_delta(window.line_height()).y;
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let ended = -handle.offset().y >= handle.max_offset().y - px(1.);
+        if delta >= px(0.) || !ended {
+            cx.stop_propagation();
+        }
+        if delta > px(0.) {
             self.stop_following(cx);
             if self.scroll.0.borrow().base_handle.offset().y >= px(0.) {
                 cx.emit(LogTableEvent::ReachedTop);
@@ -634,7 +640,7 @@ impl LogTable {
     }
 }
 
-fn clip(text: &str, most: usize) -> &str {
+pub(super) fn clip(text: &str, most: usize) -> &str {
     if text.len() <= most {
         return text;
     }

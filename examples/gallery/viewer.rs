@@ -82,14 +82,13 @@ impl Viewer {
                     .update(cx, |timeline, cx| timeline.set_selection(*selection, cx));
                 this.refilter(cx);
             }),
-            cx.subscribe(
-                &timeline,
-                |this, _, TimelineEvent::Changed(selection), cx| {
+            cx.subscribe(&timeline, |this, _, event: &TimelineEvent, cx| {
+                if let TimelineEvent::Changed(selection) = event {
                     this.range
                         .update(cx, |range, cx| range.set_selection(*selection, cx));
                     this.refilter(cx);
-                },
-            ),
+                }
+            }),
             cx.subscribe(&zone, |this, _, ZoneSwitchEvent::Changed(clock), cx| {
                 this.set_clock(*clock, cx)
             }),
