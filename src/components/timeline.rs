@@ -4,7 +4,7 @@ use gpui::{
     canvas, div, fill, point, prelude::*, px, relative, size,
 };
 
-use super::{Icon, IconName, KeyboardFocus, column, level_color, measure_width, row};
+use super::{KeyboardFocus, column, fold_chevron, level_color, measure_width, row};
 use crate::{ActiveTheme, Bin, Clock, ERROR_SEVERITY, LevelSet, Millis, Selection, ticks};
 
 const LANE: Pixels = px(40.);
@@ -270,14 +270,7 @@ impl Render for Timeline {
                 cx.emit(TimelineEvent::Folded(this.open));
                 cx.notify();
             }))
-            .child(
-                Icon::new(if open {
-                    IconName::ChevronDown
-                } else {
-                    IconName::ChevronRight
-                })
-                .size(px(12.)),
-            )
+            .child(fold_chevron(open, px(12.)))
             .child(div().font_weight(FontWeight::MEDIUM).child("Timeline"));
         let body = div()
             .flex()

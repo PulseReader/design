@@ -7,7 +7,7 @@ use gpui::{
 
 use super::{
     Button, Check, Checkbox, Chip, Handler, Icon, IconButton, IconName, KeyboardFocus, column,
-    note, row,
+    fold_chevron, note, row,
 };
 use crate::{ActiveTheme, Theme, count};
 
@@ -111,11 +111,7 @@ impl RenderOnce for ProjectHeading {
                     .line_height(px(24.))
                     .font_weight(FontWeight::SEMIBOLD)
                     .on_click(send(ProjectEvent::Fold { open: !open }))
-                    .child(Icon::new(if open {
-                        IconName::ChevronDown
-                    } else {
-                        IconName::ChevronRight
-                    }))
+                    .child(fold_chevron(open, px(14.)))
                     .child(div().truncate().child(name.clone())),
             )
             .child(
@@ -205,6 +201,7 @@ pub struct SourceHeading {
     open: bool,
     logs: usize,
     remote: bool,
+    held: bool,
     selected: Check,
     on_event: Option<Handler<SourceEvent>>,
 }
@@ -224,6 +221,7 @@ impl SourceHeading {
             open: true,
             logs: 0,
             remote: false,
+            held: false,
             selected: Check::Off,
             on_event: None,
         }
@@ -246,6 +244,11 @@ impl SourceHeading {
 
     pub fn selected(mut self, selected: Check) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn held(mut self, held: bool) -> Self {
+        self.held = held;
         self
     }
 
@@ -307,11 +310,7 @@ impl RenderOnce for SourceHeading {
                             .mr(CHEVRON - px(14.))
                             .rounded(px(3.))
                             .on_click(send(fold))
-                            .child(Icon::new(if open {
-                                IconName::ChevronDown
-                            } else {
-                                IconName::ChevronRight
-                            })),
+                            .child(fold_chevron(open, px(14.))),
                     )
                     .child(
                         Icon::new(if self.remote {
@@ -372,6 +371,7 @@ impl RenderOnce for SourceHeading {
                     .when(self.remote, |this| {
                         this.child(
                             Button::new(id(1), action)
+                                .disabled(self.held)
                                 .aria_label(format!("{action} {}", self.name))
                                 .on_click(send(SourceEvent::Connect(!up))),
                         )

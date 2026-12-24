@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, FontWeight, Hsla, IntoElement, RenderOnce, Role, SharedString, Toggled, Window, div,
-    prelude::*, px, rgb,
+    AnimationExt, App, FontWeight, Hsla, IntoElement, RenderOnce, Role, SharedString, Toggled,
+    Window, div, prelude::*, px, rgb,
 };
 
-use super::{Handler, KeyboardFocus};
+use super::{Handler, KeyboardFocus, ease};
 use crate::{ActiveTheme, Level, Theme, fill, paint};
 
 pub fn level_color(level: &Level, theme: &Theme) -> Hsla {
@@ -70,7 +70,7 @@ impl RenderOnce for LevelBadge {
 
 #[derive(IntoElement)]
 pub struct LevelToggle {
-    level: Level,
+    level: Option<Level>,
     count: usize,
     on: bool,
     on_change: Option<Handler<bool>>,
@@ -79,7 +79,17 @@ pub struct LevelToggle {
 impl LevelToggle {
     pub fn new(level: Level, count: usize, on: bool) -> Self {
         Self {
-            level,
+            level: Some(level),
+            count,
+            on,
+            on_change: None,
+        }
+    }
+
+    /// Lines without a known level.
+    pub fn other(count: usize, on: bool) -> Self {
+        Self {
+            level: None,
             count,
             on,
             on_change: None,
@@ -96,34 +106,40 @@ impl RenderOnce for LevelToggle {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.theme();
         let on = self.on;
+        let (hover, press) = (t.tint.opacity(0.6), t.tint);
+        let (line, muted, chrome, ground) = (t.line, t.muted, t.chrome, t.ground);
+        let (id, name, color) = match &self.level {
+            Some(level) => (
+                usize::from(level.severity),
+                level.name.as_str(),
+                level_color(level, t),
+            ),
+            None => (usize::MAX, "Other", t.muted),
+        };
         div()
-            .id(("level", usize::from(self.level.severity)))
+            .id(("level", id))
             .role(Role::Button)
             .aria_toggled(if on { Toggled::True } else { Toggled::False })
-            .aria_label(format!("{}, {} lines", self.level.name, self.count))
+            .aria_label(format!("{name}, {} lines", self.count))
             .flex_none()
             .px(px(9.))
             .py(px(3.))
             .border_1()
             .rounded(px(5.))
             .whitespace_nowrap()
-            .map(|this| {
-                if on {
-                    this.border_color(t.muted)
-                        .bg(t.ground)
-                        .text_color(level_color(&self.level, t))
-                } else {
-                    this.border_color(t.line)
-                        .bg(t.chrome)
-                        .text_color(t.muted)
-                        .line_through()
-                }
-            })
-            .child(format!("{} {}", self.level.name, self.count))
+            .when(!on, |this| this.line_through())
+            .child(format!("{name} {}", self.count))
             .when_some(self.on_change, |this, on_change| {
                 this.keyboard_focus(t)
                     .cursor_pointer()
+                    .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
                     .on_click(move |_, window, cx| on_change(&!on, window, cx))
+            })
+            .with_spring(("level-ease", id), ease(on), move |this, at| {
+                this.border_color(at.interpolate_clamped(line, muted))
+                    .bg(at.interpolate_clamped(chrome, ground))
+                    .text_color(at.interpolate_clamped(muted, color))
             })
     }
 }

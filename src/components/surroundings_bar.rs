@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use gpui::{App, IntoElement, RenderOnce, Role, Window, div, prelude::*, px};
 
-use super::{Button, Handler, row};
+use super::{Button, Handler, enter, row};
 use crate::{ActiveTheme, Clock, Millis, Surroundings};
 
 #[derive(IntoElement)]
@@ -60,7 +60,7 @@ impl RenderOnce for SurroundingsBar {
                         })
                 })
         };
-        row()
+        let bar = row()
             .id("surroundings")
             .role(Role::Group)
             .aria_label("Surrounding lines")
@@ -80,9 +80,10 @@ impl RenderOnce for SurroundingsBar {
                     .min_w(px(260.))
                     .text_color(t.accent)
                     .child(format!(
-                        "Surrounding lines: {} before and after {}, filters ignored",
+                        "Surrounding lines: {} before and after {}, {}, filters ignored",
                         around.margin(),
-                        self.clock.date_time(around.at)
+                        self.clock.day(around.at),
+                        self.clock.time(around.at)
                     )),
             )
             .child(step("less", "Less", around.narrower()))
@@ -93,6 +94,7 @@ impl RenderOnce for SurroundingsBar {
                     .when_some(self.on_back, |this, f| {
                         this.on_click(move |_, window, cx| f(&(), window, cx))
                     }),
-            )
+            );
+        enter(bar, "surroundings-enter", px(0.), px(0.))
     }
 }

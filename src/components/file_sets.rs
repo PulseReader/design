@@ -5,7 +5,7 @@ use gpui::{
     prelude::*, px,
 };
 
-use super::{Check, Checkbox, Handler, Icon, IconName, KeyboardFocus, column, note, row};
+use super::{Check, Checkbox, Handler, KeyboardFocus, column, fold_chevron, note, row};
 use crate::ActiveTheme;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -142,14 +142,7 @@ impl RenderOnce for FileSetTable {
                             .on_click(move |_, window, cx| {
                                 expand(FileSetEvent::Expand { set, open: !open }, window, cx)
                             })
-                            .child(
-                                Icon::new(if open {
-                                    IconName::ChevronDown
-                                } else {
-                                    IconName::ChevronRight
-                                })
-                                .size(px(12.)),
-                            )
+                            .child(fold_chevron(open, px(12.)))
                             .child(
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)

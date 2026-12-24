@@ -90,7 +90,7 @@ Elements are built fresh in `render`, take `on_…` handlers, and leave the stat
 | For | Elements | Entities |
 |---|---|---|
 | Any screen | `AppFrame`, `Header` (with tabs), `StatusBar`, `PageTitle`, `Field`, `Button`, `IconButton`, `Checkbox`, `Radio`, `Select`, `Icon`, `Logo`, `Scrollbar`, `Splitter` | `TextInput` |
-| Viewer | `Sidebar`, `SourceTree`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `SurroundingsBar`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `ZoneSwitch`, `Timeline`, `LogTable` |
+| Viewer | `Sidebar`, `SourceTree`, `LevelFilter`, `LevelToggle`, `LevelBadge`, `DetailPanel`, `SurroundingsBar`, `NoMatches`, `Marker` | `SearchBar`, `TimeRange`, `ZoneSwitch`, `Timeline`, `LogTable` |
 | Your sources | `ProjectHeading`, `SourceHeading`, `LogEntry`, `Chip` | `ProjectForm`, `ConfirmDialog`, `FeedbackDialog` |
 | Add source | `Select::field` with a New project command, `side_panel`, `NavItem`, `Message`, `CodeBox` | `ProjectForm` |
 | Choose logs | `FileSetTable` | |

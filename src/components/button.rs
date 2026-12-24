@@ -5,7 +5,7 @@ use gpui::{
     SharedString, Toggled, Window, div, prelude::*, px, transparent_black,
 };
 
-use super::{Handler, Icon, IconName, KeyboardFocus, Tip};
+use super::{Handler, Icon, IconName, KeyboardFocus, Tip, menu_chevron};
 use crate::ActiveTheme;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -197,6 +197,11 @@ impl RenderOnce for Button {
             ButtonKind::Danger if self.solid => t.error.opacity(0.88),
             _ => t.tint.opacity(0.6),
         };
+        let press = match self.kind {
+            ButtonKind::Primary => t.accent.opacity(0.72),
+            ButtonKind::Danger if self.solid => t.error.opacity(0.72),
+            _ => t.tint,
+        };
         div()
             .id(self.id)
             .role(if self.kind == ButtonKind::Link {
@@ -236,16 +241,18 @@ impl RenderOnce for Button {
             }))
             .child(self.label)
             .when_some(self.menu, |this, open| {
-                this.aria_expanded(open)
-                    .child(Icon::new(IconName::ChevronDown).size(px(12.)))
+                this.aria_expanded(open).child(menu_chevron(open))
             })
             .map(|this| match self.on_click {
-                _ if self.disabled => this.opacity(0.45),
+                _ if self.disabled => this
+                    .opacity(0.45)
+                    .on_click(|_, _, cx| cx.stop_propagation()),
                 Some(on_click) => this
                     .when_some(self.focus, |this, focus| this.track_focus(&focus))
                     .keyboard_focus(t)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
                     .on_click(move |event, window, cx| {
                         cx.stop_propagation();
                         on_click(event, window, cx)
@@ -333,7 +340,7 @@ impl IconButton {
 impl RenderOnce for IconButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.theme();
-        let hover = t.tint.opacity(0.6);
+        let (hover, press) = (t.tint.opacity(0.6), t.tint);
         div()
             .id(self.id)
             .role(Role::Button)
@@ -368,6 +375,7 @@ impl RenderOnce for IconButton {
                 this.keyboard_focus(t)
                     .cursor_pointer()
                     .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
                     .on_click(move |event, window, cx| on_click(event, window, cx))
             })
     }

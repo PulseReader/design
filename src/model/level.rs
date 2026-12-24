@@ -10,6 +10,8 @@ pub const PALETTE: [(&str, u32, u32); 9] = [
     ("Pink", 0x9C2160, 0xFF9FCB),
 ];
 
+/// Stands for lines without a known level in a set of hidden level names.
+pub const OTHER_LEVEL: &str = "";
 pub const ERROR_SEVERITY: u16 = 40;
 const MAX_SEVERITY: u16 = 999;
 

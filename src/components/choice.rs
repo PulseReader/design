@@ -1,11 +1,11 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, ElementId, FontWeight, IntoElement, RenderOnce, Role, SharedString, Toggled, Window, div,
-    prelude::*, px, transparent_black,
+    AnimationExt, App, ElementId, FontWeight, IntoElement, RenderOnce, Role, SharedString, Toggled,
+    Window, div, prelude::*, px, transparent_black,
 };
 
-use super::{Handler, Icon, IconName, KeyboardFocus, column, note, row};
+use super::{Handler, Icon, IconName, KeyboardFocus, column, ease, note, row};
 use crate::ActiveTheme;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -80,6 +80,12 @@ impl RenderOnce for Checkbox {
         let t = cx.theme();
         let next = self.check != Check::On;
         let filled = self.check != Check::Off;
+        let (muted, ground, accent, on_accent) = (t.muted, t.ground, t.accent, t.on_accent);
+        let icon = if self.check == Check::Partial {
+            IconName::Dash
+        } else {
+            IconName::Check
+        };
         row()
             .id(self.id)
             .role(Role::CheckBox)
@@ -105,15 +111,13 @@ impl RenderOnce for Checkbox {
                     .when(self.note.is_some(), |this| this.mt(px(3.)))
                     .rounded(px(3.))
                     .border_1()
-                    .border_color(if filled { t.accent } else { t.muted })
-                    .bg(if filled { t.accent } else { t.ground })
-                    .when(filled, |this| {
-                        let icon = if self.check == Check::On {
-                            IconName::Check
-                        } else {
-                            IconName::Dash
-                        };
-                        this.child(Icon::new(icon).size(px(11.)).color(t.on_accent))
+                    .with_spring("tick", ease(filled), move |this, at| {
+                        this.border_color(at.interpolate_clamped(muted, accent))
+                            .bg(at.interpolate_clamped(ground, accent))
+                            .when(filled, |this| {
+                                let size = at.interpolate_clamped(px(5.), px(11.));
+                                this.child(Icon::new(icon).size(size).color(on_accent))
+                            })
                     }),
             )
             .when(self.label.is_some() || self.note.is_some(), |this| {
@@ -183,6 +187,7 @@ impl Radio {
 impl RenderOnce for Radio {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let t = cx.theme();
+        let (muted, accent) = (t.muted, t.accent);
         row()
             .id(self.id)
             .role(Role::RadioButton)
@@ -212,10 +217,11 @@ impl RenderOnce for Radio {
                     .when(self.note.is_some(), |this| this.mt(px(3.)))
                     .rounded_full()
                     .border_1()
-                    .border_color(if self.on { t.accent } else { t.muted })
                     .bg(t.ground)
-                    .when(self.on, |this| {
-                        this.child(div().size(px(9.)).rounded_full().bg(t.accent))
+                    .with_spring("dot", ease(self.on), move |this, at| {
+                        let size = at.interpolate_clamped(px(0.), px(9.));
+                        this.border_color(at.interpolate_clamped(muted, accent))
+                            .child(div().size(size).rounded_full().bg(accent))
                     }),
             )
             .child(

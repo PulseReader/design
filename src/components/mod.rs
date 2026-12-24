@@ -10,8 +10,10 @@ mod frame;
 mod icon;
 mod level;
 mod level_editor;
+mod level_filter;
 mod log_table;
 mod logo;
+mod motion;
 mod nav;
 mod notice;
 mod project_details;
@@ -40,6 +42,7 @@ pub use frame::*;
 pub use icon::*;
 pub use level::*;
 pub use level_editor::*;
+pub use level_filter::*;
 pub use log_table::*;
 pub use logo::*;
 pub use nav::*;
@@ -66,6 +69,8 @@ use gpui::{
 };
 
 use crate::{ActiveTheme, Theme};
+
+pub(crate) use motion::{ease, enter, fold_chevron, follow_system, menu_chevron};
 
 pub(crate) type Handler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 

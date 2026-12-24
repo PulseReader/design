@@ -6,7 +6,7 @@ use gpui::{
 
 use super::{
     Button, ButtonSize, Checkbox, ClosedBy, Icon, IconButton, IconName, KeyboardFocus, TextInput,
-    TextInputEvent, column, focus_ring, row,
+    TextInputEvent, column, enter, focus_ring, menu_chevron, row,
 };
 use crate::{
     ActiveTheme, Clock, DAY, Day, HOUR, MINUTE, Millis, Month, RangeDraft, Selection, day_of_month,
@@ -534,13 +534,12 @@ impl TimeRange {
             })
             .collect();
         let most = (window.viewport_size().height - px(170.)).max(px(320.));
-        div()
+        let panel = div()
             .id("range-panel")
             .occlude()
             .absolute()
             .top(relative(1.))
             .left_0()
-            .mt(px(6.))
             .w(px(500.))
             .max_h(most)
             .overflow_y_scroll()
@@ -586,7 +585,8 @@ impl TimeRange {
                                     ),
                             ),
                     ),
-            )
+            );
+        enter(panel, "range-enter", px(1.), px(6.))
     }
 }
 
@@ -594,7 +594,7 @@ impl Render for TimeRange {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = cx.theme().clone();
         let summary = self.summary();
-        let hover = t.tint.opacity(0.6);
+        let (hover, press) = (t.tint.opacity(0.6), t.tint);
         let panel = self
             .picker
             .as_ref()
@@ -629,9 +629,10 @@ impl Render for TimeRange {
                     .font_weight(FontWeight::MEDIUM)
                     .whitespace_nowrap()
                     .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
                     .child(Icon::new(IconName::Calendar))
                     .child(summary)
-                    .child(Icon::new(IconName::ChevronDown).size(px(12.)))
+                    .child(menu_chevron(self.picker.is_some()))
                     .on_click(cx.listener(|this, event, window, cx| {
                         if this.closed_by.just_closed(event) {
                             return;

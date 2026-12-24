@@ -3,7 +3,7 @@ use gpui::{
     SharedString, Window, actions, deferred, div, prelude::*, px,
 };
 
-use super::{Button, ButtonSize, column, note, row};
+use super::{Button, ButtonSize, column, enter, note, row};
 use crate::ActiveTheme;
 
 actions!(pulse_dialog, [Dismiss, OtherButton]);
@@ -146,7 +146,12 @@ impl Render for ConfirmDialog {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                 )
-                .child(card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                .child(enter(
+                    card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    "dialog-enter",
+                    px(14.),
+                    px(0.),
+                )),
         )
         .with_priority(2)
     }

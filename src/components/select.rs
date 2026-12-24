@@ -5,7 +5,7 @@ use gpui::{
     Window, actions, anchored, deferred, div, prelude::*, px, relative,
 };
 
-use super::{Handler, Icon, IconName, KeyboardFocus, column, row};
+use super::{Handler, Icon, IconName, KeyboardFocus, column, enter, menu_chevron, row};
 use crate::ActiveTheme;
 
 actions!(pulse_select, [ChooseNext, ChoosePrevious, CloseMenu]);
@@ -72,6 +72,7 @@ impl RenderOnce for Select {
         let open = window.use_keyed_state(self.id.clone(), cx, |_, _| false);
         let is_open = *open.read(cx);
         let t = cx.theme().clone();
+        let (hover, press) = (t.tint.opacity(0.6), t.tint);
         let selected = self.selected;
         let last = self.options.len().saturating_sub(1);
         let current = self.options.get(selected).cloned().unwrap_or_default();
@@ -121,12 +122,11 @@ impl RenderOnce for Select {
         let menu =
             is_open.then(|| {
                 deferred(
-                    anchored().snap_to_window_with_margin(px(8.)).child(
+                    anchored().snap_to_window_with_margin(px(8.)).child(enter(
                         column()
                             .id("menu")
                             .role(Role::ListBox)
                             .occlude()
-                            .mt(px(4.))
                             .py(px(4.))
                             .min_w(self.width.unwrap_or(px(150.)))
                             .max_h(px(320.))
@@ -172,7 +172,10 @@ impl RenderOnce for Select {
                                 },
                             ))
                             .children(command),
-                    ),
+                        "menu-enter",
+                        px(-1.),
+                        px(4.),
+                    )),
                 )
                 .with_priority(1)
             });
@@ -203,6 +206,8 @@ impl RenderOnce for Select {
                     })
                     .rounded(px(5.))
                     .bg(t.ground)
+                    .hover(move |style| style.bg(hover))
+                    .active(move |style| style.bg(press))
                     .whitespace_nowrap()
                     .on_action(move |_: &ChooseNext, window, cx| {
                         next((selected + 1).min(last), window, cx)
@@ -225,7 +230,7 @@ impl RenderOnce for Select {
                         })
                     })
                     .child(div().flex_1().min_w_0().truncate().child(current))
-                    .child(Icon::new(IconName::ChevronDown).size(px(12.))),
+                    .child(menu_chevron(is_open)),
             )
             .children(menu.map(|menu| div().absolute().top(relative(1.)).left_0().child(menu)))
     }

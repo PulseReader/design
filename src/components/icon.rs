@@ -1,4 +1,7 @@
-use gpui::{App, Hsla, IntoElement, Pixels, RenderOnce, Window, prelude::*, px, svg};
+use gpui::{
+    App, Hsla, IntoElement, Pixels, RenderOnce, Transformation, Window, percentage, prelude::*, px,
+    svg,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum IconName {
@@ -84,6 +87,7 @@ pub struct Icon {
     name: IconName,
     size: Pixels,
     color: Option<Hsla>,
+    turn: f32,
 }
 
 impl Icon {
@@ -92,6 +96,7 @@ impl Icon {
             name,
             size: px(14.),
             color: None,
+            turn: 0.,
         }
     }
 
@@ -104,6 +109,12 @@ impl Icon {
         self.color = Some(color);
         self
     }
+
+    /// Turns the icon clockwise. 1 is all the way round.
+    pub fn turn(mut self, turn: f32) -> Self {
+        self.turn = turn;
+        self
+    }
 }
 
 impl RenderOnce for Icon {
@@ -114,5 +125,8 @@ impl RenderOnce for Icon {
             .size(self.size)
             .flex_none()
             .text_color(color)
+            .when(self.turn != 0., |this| {
+                this.with_transformation(Transformation::rotate(percentage(self.turn)))
+            })
     }
 }

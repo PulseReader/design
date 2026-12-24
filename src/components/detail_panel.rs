@@ -6,7 +6,7 @@ use gpui::{
 };
 
 use super::{
-    Button, Handler, IconButton, IconName, LogLine, Scrollbar, Splitter, column, level_name,
+    Button, Handler, IconButton, IconName, LogLine, Scrollbar, Splitter, column, enter, level_name,
     log_table::clip, log_table::element_key, note, row,
 };
 use crate::{ActiveTheme, Clock, format_json, has_term};
@@ -288,7 +288,12 @@ impl RenderOnce for DetailPanel {
                         }),
                     )
                     .when(just_copied, |this| {
-                        this.child(note("Copied", cx).text_size(px(12.)))
+                        this.child(enter(
+                            note("Copied", cx).text_size(px(12.)),
+                            "copied",
+                            px(0.),
+                            px(0.),
+                        ))
                     })
                     .child(div().flex_1())
                     .when(json.is_some(), |this| {

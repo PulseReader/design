@@ -1,9 +1,9 @@
 use gpui::{
-    AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, SharedString, Window, div,
-    prelude::*, px,
+    AnyElement, App, FontWeight, IntoElement, ParentElement, RenderOnce, Role, SharedString,
+    Window, div, prelude::*, px,
 };
 
-use super::{column, row};
+use super::{column, enter, row};
 use crate::ActiveTheme;
 
 #[derive(IntoElement)]
@@ -56,6 +56,69 @@ impl RenderOnce for Banner {
                     .children(self.detail),
             )
             .children(self.actions)
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Toast {
+    title: SharedString,
+    detail: SharedString,
+    actions: Vec<AnyElement>,
+}
+
+impl Toast {
+    pub fn new(title: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self {
+        Self {
+            title: title.into(),
+            detail: detail.into(),
+            actions: Vec::new(),
+        }
+    }
+}
+
+impl ParentElement for Toast {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.actions.extend(elements)
+    }
+}
+
+impl RenderOnce for Toast {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme();
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .bottom(px(24.))
+            .flex()
+            .justify_center()
+            .px(px(24.))
+            .child(enter(
+                row()
+                    .id("toast")
+                    .occlude()
+                    .role(Role::Alert)
+                    .aria_label(format!("{} {}", self.title, self.detail))
+                    .max_w(px(620.))
+                    .gap(px(18.))
+                    .px(px(16.))
+                    .py(px(11.))
+                    .bg(t.ground)
+                    .border_1()
+                    .border_color(t.error)
+                    .rounded(px(8.))
+                    .shadow_lg()
+                    .child(
+                        column()
+                            .min_w_0()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(self.title))
+                            .child(div().text_color(t.muted).child(self.detail)),
+                    )
+                    .children(self.actions),
+                "toast-enter",
+                px(10.),
+                px(0.),
+            ))
     }
 }
 

@@ -1,9 +1,9 @@
 use gpui::{
-    Context, EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*, px,
-    transparent_black,
+    AnimationExt, Context, EventEmitter, FontWeight, Role, SharedString, Window, div, prelude::*,
+    px,
 };
 
-use super::{KeyboardFocus, Tip, row};
+use super::{KeyboardFocus, Tip, ease, row};
 use crate::{ActiveTheme, Clock, Millis};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +75,7 @@ impl Render for ZoneSwitch {
                     .enumerate()
                     .map(|(ix, (clock, name, about))| {
                         let on = self.clock == clock;
+                        let tint = t.tint;
                         let hover = if on { t.tint } else { t.tint.opacity(0.6) };
                         div()
                             .id(ix)
@@ -89,10 +90,12 @@ impl Render for ZoneSwitch {
                             .px(px(9.))
                             .rounded(px(3.))
                             .cursor_pointer()
-                            .bg(if on { t.tint } else { transparent_black() })
                             .hover(move |style| style.bg(hover))
                             .child(name)
                             .on_click(cx.listener(move |this, _, _, cx| this.pick(clock, cx)))
+                            .with_spring(("zone", ix), ease(on), move |this, at| {
+                                this.bg(tint.opacity(at.0.clamp(0., 1.)))
+                            })
                     }),
             )
     }

@@ -5,7 +5,7 @@ use gpui::{
 
 use super::{
     Button, ButtonSize, Checkbox, Field, Radio, TextInput, TextInputEvent, column,
-    dialog::DialogOpen, row,
+    dialog::DialogOpen, enter, row,
 };
 use crate::ActiveTheme;
 
@@ -333,7 +333,12 @@ impl Render for FeedbackDialog {
                     MouseButton::Left,
                     cx.listener(|this, _, window, cx| this.dismiss(window, cx)),
                 )
-                .child(card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())),
+                .child(enter(
+                    card.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()),
+                    "feedback-enter",
+                    px(14.),
+                    px(0.),
+                )),
         )
         .with_priority(2)
     }

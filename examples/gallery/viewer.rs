@@ -40,6 +40,7 @@ pub struct Viewer {
     hidden_files: HashSet<SharedString>,
     hidden_levels: HashSet<String>,
     counts: Vec<(Level, usize)>,
+    other: usize,
     shown: usize,
     matches: Vec<u128>,
     around: Option<Around>,
@@ -133,6 +134,7 @@ impl Viewer {
             hidden_files: HashSet::new(),
             hidden_levels: HashSet::new(),
             counts: Vec::new(),
+            other: 0,
             shown: 0,
             matches: Vec::new(),
             around: None,
@@ -356,24 +358,25 @@ impl Viewer {
             self.is_open(line)
                 && selection.contains(line.at)
                 && (ignored || !self.hidden_files.contains(&line.file))
-                && (ignored || query.terms.iter().all(|term| match term.field.as_str() {
-                    "level" => level_of(line).is_some_and(|level| {
-                        if term.op.compares() {
-                            levels
-                                .resolve(&Severity::Name(term.value.clone()))
-                                .is_some_and(|wanted| {
-                                    term.op.allows(level.severity.cmp(&wanted.severity))
-                                })
-                        } else {
-                            term.fits(&level.name)
+                && (ignored
+                    || query.terms.iter().all(|term| match term.field.as_str() {
+                        "level" => level_of(line).is_some_and(|level| {
+                            if term.op.compares() {
+                                levels
+                                    .resolve(&Severity::Name(term.value.clone()))
+                                    .is_some_and(|wanted| {
+                                        term.op.allows(level.severity.cmp(&wanted.severity))
+                                    })
+                            } else {
+                                term.fits(&level.name)
+                            }
+                        }),
+                        field if about_message(field) && !term.op.compares() => {
+                            find_all(&line.message, &term.value, options.match_case).is_empty()
+                                == (term.op == Op::Not)
                         }
-                    }),
-                    field if about_message(field) && !term.op.compares() => {
-                        find_all(&line.message, &term.value, options.match_case).is_empty()
-                            == (term.op == Op::Not)
-                    }
-                    field => line.fields.iter().any(|(k, v)| k == field && term.fits(v)),
-                }))
+                        field => line.fields.iter().any(|(k, v)| k == field && term.fits(v)),
+                    }))
         };
         let in_range: Vec<_> = self
             .lines
@@ -394,10 +397,17 @@ impl Viewer {
                 )
             })
             .collect();
+        self.other = in_range
+            .iter()
+            .filter(|line| level_of(line).is_none())
+            .count();
         let visible: Vec<_> = in_range
             .into_iter()
             .filter(|line| {
-                ignored || level_of(line).is_none_or(|level| !self.hidden_levels.contains(&level.name))
+                ignored || {
+                    let name = level_of(line).map_or(OTHER_LEVEL, |level| &level.name);
+                    !self.hidden_levels.contains(name)
+                }
             })
             .collect();
 
@@ -686,31 +696,17 @@ impl Render for Viewer {
                                     .py(px(12.))
                                     .child(self.search.clone())
                                     .child(
-                                        div()
-                                            .flex()
-                                            .flex_wrap()
-                                            .gap(px(6.))
-                                            .text_size(px(13.))
-                                            .children(self.counts.iter().cloned().map(
-                                                |(level, count)| {
-                                                    let name = level.name.clone();
-                                                    let on = !self.hidden_levels.contains(&name);
-                                                    LevelToggle::new(level, count, on).on_change(
-                                                        cx.listener(
-                                                            move |this, on: &bool, _, cx| {
-                                                                if *on {
-                                                                    this.hidden_levels
-                                                                        .remove(&name);
-                                                                } else {
-                                                                    this.hidden_levels
-                                                                        .insert(name.clone());
-                                                                }
-                                                                this.filters_changed(cx);
-                                                            },
-                                                        ),
-                                                    )
-                                                },
-                                            )),
+                                        LevelFilter::new(
+                                            self.counts.clone(),
+                                            self.other,
+                                            self.hidden_levels.clone(),
+                                        )
+                                        .on_change(
+                                            cx.listener(|this, hidden: &HashSet<String>, _, cx| {
+                                                this.hidden_levels = hidden.clone();
+                                                this.filters_changed(cx);
+                                            }),
+                                        ),
                                     ),
                             )
                             .child(self.timeline.clone())

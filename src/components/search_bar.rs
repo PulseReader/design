@@ -6,7 +6,7 @@ use gpui::{
 
 use super::{
     Button, Checkbox, ClosedBy, Icon, IconButton, IconName, TextInput, TextInputEvent, column,
-    note, row,
+    enter, note, row,
 };
 use crate::{ActiveTheme, QueryHistory, SavedQuery, toggle_term};
 
@@ -345,32 +345,29 @@ impl Render for SearchBar {
         let cant_save = query.text.is_empty() || self.matches == MatchCount::InvalidPattern;
         let menu = open.then(|| {
             let groups = [self.render_group(true, cx), self.render_group(false, cx)];
-            deferred(
-                column()
-                    .id("queries")
-                    .occlude()
-                    .absolute()
-                    .top(relative(1.))
-                    .right_0()
-                    .mt(px(6.))
-                    .w(px(440.))
-                    .max_w_full()
-                    .max_h(px(380.))
-                    .overflow_y_scroll()
-                    .gap(px(14.))
-                    .px(px(14.))
-                    .py(px(12.))
-                    .bg(t.ground)
-                    .border_1()
-                    .border_color(t.muted)
-                    .rounded(px(6.))
-                    .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                        this.closed_by.press(event);
-                        this.close_menu(cx);
-                    }))
-                    .children(groups),
-            )
-            .with_priority(1)
+            let menu = column()
+                .id("queries")
+                .occlude()
+                .absolute()
+                .top(relative(1.))
+                .right_0()
+                .w(px(440.))
+                .max_w_full()
+                .max_h(px(380.))
+                .overflow_y_scroll()
+                .gap(px(14.))
+                .px(px(14.))
+                .py(px(12.))
+                .bg(t.ground)
+                .border_1()
+                .border_color(t.muted)
+                .rounded(px(6.))
+                .on_mouse_down_out(cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.closed_by.press(event);
+                    this.close_menu(cx);
+                }))
+                .children(groups);
+            deferred(enter(menu, "queries-enter", px(1.), px(6.))).with_priority(1)
         });
 
         column()
