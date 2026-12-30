@@ -1,6 +1,20 @@
-# pulse_design
+<p align="center">
+  <img src="assets/logo/pulsereader-icon.svg" alt="PulseReader logo" width="96">
+</p>
 
-GPUI components for the PulseReader log viewer, matching the design canvas. Built for GPUI 0.3.0.
+<h1 align="center">pulse_design</h1>
+
+<p align="center">GPUI components for the PulseReader log viewer, matching the design canvas. Built for GPUI 0.3.0.</p>
+
+<p align="center">
+  <img src="docs/gallery-viewer.png" alt="The component gallery's log viewer: sources, search, level filters, a timeline for each log, the log table and a detail panel" width="100%">
+</p>
+
+<p align="center">
+  <img src="docs/gallery-sources.png" alt="The gallery's Your sources screen, with projects, servers and saved filters" width="100%">
+</p>
+
+Both pictures are the gallery below, running on made-up logs. The app built from these components is [PulseReader](https://github.com/PulseReader/pulse_app).
 
 ## Try it
 
