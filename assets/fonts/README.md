@@ -1,4 +1,4 @@
-Put the design's fonts here as `.ttf` files. The gallery loads every font in this folder.
+Put the design's fonts here as `.ttf` files. Every font in this folder is built into the app and the gallery, so build again after adding one.
 
 - [Spline Sans](https://fonts.google.com/specimen/Spline+Sans): Regular, Medium, SemiBold
 - [Spline Sans Mono](https://fonts.google.com/specimen/Spline+Sans+Mono): Regular, Medium, SemiBold

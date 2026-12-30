@@ -34,22 +34,12 @@ macro_rules! command {
     };
 }
 
+include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
+
 pub fn load_fonts(cx: &App) {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts");
-    let fonts: Vec<Cow<'static, [u8]>> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == "ttf" || ext == "otf")
-        })
-        .filter_map(|path| std::fs::read(path).ok())
-        .map(Cow::Owned)
-        .collect();
+    let fonts = FONTS.iter().map(|font| Cow::Borrowed(*font)).collect();
     if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("Couldn't load the fonts in {folder}: {error}");
+        eprintln!("Couldn't load the fonts: {error}");
     }
 }
 
