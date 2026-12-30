@@ -5,8 +5,6 @@ mod screens;
 mod store;
 mod viewer;
 
-use std::borrow::Cow;
-
 use gpui::{
     App, Bounds, Context, Entity, Global, TitlebarOptions, Window, WindowBounds, WindowOptions,
     div, prelude::*, px, size,
@@ -122,25 +120,6 @@ impl Render for Gallery {
     }
 }
 
-fn load_fonts(cx: &App) {
-    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts");
-    let fonts: Vec<Cow<'static, [u8]>> = std::fs::read_dir(folder)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.extension()
-                .is_some_and(|ext| ext == "ttf" || ext == "otf")
-        })
-        .filter_map(|path| std::fs::read(path).ok())
-        .map(Cow::Owned)
-        .collect();
-    if let Err(error) = cx.text_system().add_fonts(fonts) {
-        eprintln!("Couldn't load the fonts in {folder}: {error}");
-    }
-}
-
 fn open_window(cx: &mut App) {
     let bounds = Bounds::centered(None, size(px(1440.), px(900.)), cx);
     cx.open_window(
@@ -207,7 +186,7 @@ fn main() {
         }
     });
     application.run(move |cx: &mut App| {
-        load_fonts(cx);
+        app::load_fonts(cx);
         pulse_design::init(dark.unwrap_or(false), cx);
         app::install(cx);
         cx.on_action(|_: &app::OpenSettings, cx| {

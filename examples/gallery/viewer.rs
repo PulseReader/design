@@ -576,6 +576,7 @@ impl Render for Viewer {
         let detail_most = window_width - side_taken - px(369.);
         let following = self.table.read(cx).is_following();
         let selected = self.table.read(cx).selected().cloned();
+        let selection = self.table.update(cx, |table, cx| table.selection_bar(cx));
         let go =
             |screen: Screen| cx.listener(move |_, _: &gpui::ClickEvent, _, cx| cx.emit(Go(screen)));
         let store = self.store.read(cx);
@@ -767,6 +768,7 @@ impl Render for Viewer {
                                         )
                                     }),
                             )
+                            .children(selection)
                             .child(
                                 StatusBar::new()
                                     .trailing(format!("{} of {} lines", self.shown, mine))

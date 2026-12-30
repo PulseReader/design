@@ -37,13 +37,14 @@ For the design's fonts, see [assets/fonts](assets/fonts/README.md).
 
 ```toml
 [dependencies]
-pulse_design = { path = "design" }
+pulse_design = { git = "ssh://git@github.com/PulseReader/design.git", branch = "main" }
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit"] }
 ```
 
 ```rust,ignore
 gpui_platform::application().run(|cx| {
+    pulse_design::app::load_fonts(cx);
     pulse_design::init(false, cx); // true for the dark theme
     pulse_design::app::install(cx);
     // open a window whose root view returns AppFrame::new().child(…)

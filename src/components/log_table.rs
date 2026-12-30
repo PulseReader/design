@@ -1,15 +1,22 @@
-use std::{ops::Range, rc::Rc};
+use std::{
+    collections::HashSet,
+    ops::Range,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui::{
-    AnyElement, App, Context, EventEmitter, FocusHandle, Focusable, FontWeight, HighlightStyle,
-    KeyBinding, Pixels, Role, ScrollEvent, SharedString, StyledText, Window, actions, div,
-    prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, EventEmitter, FocusHandle,
+    Focusable, FontWeight, HighlightStyle, KeyBinding, MouseButton, MouseDownEvent, MouseMoveEvent,
+    Pixels, Role, ScrollEvent, SharedString, StyledText, Task, Window, actions, div, prelude::*,
+    px, relative,
 };
 
 use super::{
-    ColumnEdge, Icon, IconName, LevelBadge, Scrollbar, column, measure_height, measure_width, row,
+    Button, ColumnEdge, Copy as CopySelected, Icon, IconName, LevelBadge, Scrollbar, SelectAll,
+    column, measure_height, measure_width, row,
 };
-use crate::{ActiveTheme, Clock, LevelSet, MINUTE, Millis, Severity, Theme};
+use crate::{ActiveTheme, Clock, LevelSet, MINUTE, Millis, Severity, Theme, count};
 
 actions!(
     pulse_log,
@@ -20,9 +27,22 @@ actions!(
         PageUp,
         SelectFirst,
         SelectLast,
+        ExtendNext,
+        ExtendPrevious,
         Deselect
     ]
 );
+
+const COPY_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-c"
+} else {
+    "ctrl-c"
+};
+const SELECT_ALL_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-a"
+} else {
+    "ctrl-a"
+};
 
 pub(super) fn bind_keys(cx: &mut App) {
     let context = Some("PulseLog");
@@ -33,11 +53,19 @@ pub(super) fn bind_keys(cx: &mut App) {
         KeyBinding::new("pageup", PageUp, context),
         KeyBinding::new("home", SelectFirst, context),
         KeyBinding::new("end", SelectLast, context),
+        KeyBinding::new("shift-down", ExtendNext, context),
+        KeyBinding::new("shift-up", ExtendPrevious, context),
+        KeyBinding::new(COPY_KEY, CopySelected, context),
+        KeyBinding::new(SELECT_ALL_KEY, SelectAll, context),
         KeyBinding::new("escape", Deselect, context),
     ]);
 }
 
 const ROW: Pixels = px(24.);
+const LOADER_AT_LEAST: Duration = Duration::from_millis(400);
+const SWEEP: Duration = Duration::from_millis(1100);
+const SWEEP_WIDTH: f32 = 0.25;
+const COPIED_FOR: Duration = Duration::from_secs(3);
 
 pub(super) fn element_key(id: u128) -> u64 {
     id as u64 ^ (id >> 64) as u64
@@ -85,6 +113,87 @@ pub enum LogTableEvent {
     FollowStopped,
     ReachedTop,
     Needs(usize),
+    CopyRequested,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Picked {
+    pub spans: Vec<(u128, u128)>,
+    pub left_out: Vec<u128>,
+}
+
+#[derive(Default)]
+struct Selection {
+    spans: Vec<(u128, u128)>,
+    left_out: HashSet<u128>,
+    anchor: Option<u128>,
+}
+
+impl Selection {
+    fn one(&mut self, id: u128) {
+        self.clear();
+        self.spans.push((id, id));
+        self.anchor = Some(id);
+    }
+
+    fn range(&mut self, from: u128, to: u128, keep: bool) {
+        if !keep {
+            self.clear();
+        }
+        let span = (from.min(to), from.max(to));
+        self.spans
+            .retain(|&(first, last)| first < span.0 || last > span.1);
+        self.left_out
+            .retain(|line| !(span.0..=span.1).contains(line));
+        self.spans.push(span);
+        self.anchor = Some(from);
+    }
+
+    fn toggle(&mut self, id: u128) {
+        if self.holds(id) {
+            self.spans.retain(|span| *span != (id, id));
+            if self.covers(id) {
+                self.left_out.insert(id);
+            }
+        } else {
+            self.left_out.remove(&id);
+            if !self.covers(id) {
+                self.spans.push((id, id));
+            }
+        }
+        self.anchor = Some(id);
+    }
+
+    fn clear(&mut self) {
+        self.spans.clear();
+        self.left_out.clear();
+        self.anchor = None;
+    }
+
+    fn covers(&self, id: u128) -> bool {
+        self.spans
+            .iter()
+            .any(|&(first, last)| (first..=last).contains(&id))
+    }
+
+    fn holds(&self, id: u128) -> bool {
+        self.covers(id) && !self.left_out.contains(&id)
+    }
+
+    fn is_many(&self) -> bool {
+        match self.spans[..] {
+            [] => false,
+            [(first, last)] => first != last,
+            _ => true,
+        }
+    }
+
+    fn only(&self) -> Option<u128> {
+        match self.spans[..] {
+            [(first, last)] if first == last => Some(first),
+            _ => None,
+        }
+    }
 }
 
 type Highlighter = Rc<dyn Fn(&str) -> Vec<Range<usize>>>;
@@ -97,11 +206,18 @@ pub struct LogTable {
     total: usize,
     top: f64,
     left: Pixels,
+    scrolls: u32,
     height: Pixels,
     asked: bool,
     dated: bool,
     revealing: bool,
+    loading_since: Option<Instant>,
+    loader_leaving: Option<Task<()>>,
     selected: Option<u128>,
+    picked: Selection,
+    dragging: Option<(u128, bool)>,
+    copied: Option<SharedString>,
+    copied_leaving: Option<Task<()>>,
     held: Option<Rc<LogLine>>,
     last: Option<u128>,
     columns: Option<LogColumns>,
@@ -126,11 +242,18 @@ impl LogTable {
             total: 0,
             top: 0.,
             left: px(0.),
+            scrolls: 0,
             height: px(0.),
             asked: false,
             dated: false,
             revealing: false,
+            loading_since: None,
+            loader_leaving: None,
             selected: None,
+            picked: Selection::default(),
+            dragging: None,
+            copied: None,
+            copied_leaving: None,
             held: None,
             last: None,
             columns: None,
@@ -166,6 +289,8 @@ impl LogTable {
         if total == 0 {
             self.top = 0.;
             self.dated = false;
+            self.loading_since = None;
+            self.loader_leaving = None;
         }
         if let Some((id, offset)) = anchor {
             if let Some(ix) = self.anchored(id) {
@@ -181,6 +306,33 @@ impl LogTable {
         }
         self.revealing = false;
         self.settle(cx);
+    }
+
+    pub fn set_loading_earlier(&mut self, loading: bool, cx: &mut Context<Self>) {
+        let now = cx.background_executor().now();
+        if loading {
+            self.loader_leaving = None;
+            self.loading_since.get_or_insert(now);
+            cx.notify();
+        } else if let Some(since) = self.loading_since {
+            let left = LOADER_AT_LEAST.saturating_sub(now.duration_since(since));
+            self.loader_leaving = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(left).await;
+                this.update(cx, |this, cx| this.remove_loader(cx)).ok();
+            }));
+        }
+    }
+
+    pub fn is_loading_earlier(&self) -> bool {
+        self.loading_since.is_some()
+    }
+
+    fn remove_loader(&mut self, cx: &mut Context<Self>) {
+        self.loader_leaving = None;
+        if self.loading_since.take().is_some() {
+            self.top = (self.top - 1.).max(0.);
+            cx.notify();
+        }
     }
 
     pub fn set_extent(&mut self, start: usize, total: usize, cx: &mut Context<Self>) {
@@ -243,15 +395,20 @@ impl LogTable {
     }
 
     fn center(&mut self, row: usize) {
+        self.scrolls = self.scrolls.wrapping_add(1);
         self.set_top(row as f64 + 0.5 - self.visible() / 2.);
     }
 
     fn keep_in_view(&mut self, row: usize) {
         let row = row as f64;
+        let before = self.top;
         if row < self.top {
             self.set_top(row);
         } else if row + 1. > self.top + self.visible() {
             self.set_top(row + 1. - self.visible());
+        }
+        if self.top != before {
+            self.scrolls = self.scrolls.wrapping_add(1);
         }
     }
 
@@ -329,7 +486,9 @@ impl LogTable {
     }
 
     pub fn selected(&self) -> Option<&Rc<LogLine>> {
-        let id = self.selected?;
+        let id = self
+            .selected
+            .filter(|id| !self.picked.is_many() && self.picked.holds(*id))?;
         self.lines()
             .find(|line| line.id == id)
             .or(self.held.as_ref().filter(|line| line.id == id))
@@ -357,7 +516,53 @@ impl LogTable {
     }
 
     fn select(&mut self, id: u128, cx: &mut Context<Self>) {
+        self.picked.one(id);
+        self.moved_to(id, cx);
+    }
+
+    fn extend(&mut self, id: u128, keep: bool, cx: &mut Context<Self>) {
+        let from = self.picked.anchor.or(self.selected).unwrap_or(id);
+        self.picked.range(from, id, keep);
+        self.moved_to(id, cx);
+    }
+
+    fn toggle(&mut self, id: u128, cx: &mut Context<Self>) {
+        self.picked.toggle(id);
+        if self.picked.spans.is_empty() {
+            self.stop_following(cx);
+            return self.deselect(cx);
+        }
+        self.moved_to(self.picked.only().unwrap_or(id), cx);
+    }
+
+    fn pick_all(&mut self, cx: &mut Context<Self>) {
+        if self.rows.is_empty() {
+            return;
+        }
         self.stop_following(cx);
+        self.picked.range(0, u128::MAX, false);
+        self.picked.anchor = None;
+        self.copied = None;
+        cx.notify();
+    }
+
+    fn drag_to(&mut self, id: u128, cx: &mut Context<Self>) {
+        let Some((from, left)) = self.dragging else {
+            return;
+        };
+        if id == from && !left {
+            return;
+        }
+        self.dragging = Some((from, true));
+        if self.selected != Some(id) || self.picked.spans != [(from.min(id), from.max(id))] {
+            self.picked.range(from, id, false);
+            self.moved_to(id, cx);
+        }
+    }
+
+    fn moved_to(&mut self, id: u128, cx: &mut Context<Self>) {
+        self.stop_following(cx);
+        self.copied = None;
         if self.selected != Some(id) {
             let held = self.lines().find(|line| line.id == id).cloned();
             self.held = held;
@@ -369,9 +574,60 @@ impl LogTable {
     }
 
     pub fn deselect(&mut self, cx: &mut Context<Self>) {
-        if self.selected.take().is_some() {
+        let picked = !self.picked.spans.is_empty();
+        self.picked.clear();
+        self.copied = None;
+        if self.selected.take().is_some() || picked {
             cx.emit(LogTableEvent::Deselected);
             cx.notify();
+        }
+    }
+
+    pub fn picked(&self) -> Picked {
+        let mut left_out: Vec<_> = self.picked.left_out.iter().copied().collect();
+        left_out.sort_unstable();
+        Picked {
+            spans: self.picked.spans.clone(),
+            left_out,
+        }
+    }
+
+    pub fn show_copied(&mut self, lines: usize, total: usize, cx: &mut Context<Self>) {
+        let text = if lines < total {
+            format!("Copied the first {lines} of {total} messages")
+        } else {
+            format!("Copied {}", count(lines, "message"))
+        };
+        self.copied = Some(text.into());
+        self.copied_leaving = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            this.update(cx, |this, cx| {
+                this.copied = None;
+                cx.notify();
+            })
+            .ok();
+        }));
+        cx.notify();
+    }
+
+    fn picked_text(&self) -> String {
+        let held = self
+            .lines()
+            .filter(|line| self.picked.holds(line.id))
+            .count();
+        let first = self.lines().next().map_or(0, |line| line.id);
+        let last = self.lines().last().map_or(u128::MAX, |line| line.id);
+        let more_above = self.start > 0;
+        let more_below = self.start + self.rows.len() < self.total;
+        let beyond = self
+            .picked
+            .spans
+            .iter()
+            .any(|&(from, to)| (more_above && from < first) || (more_below && to > last));
+        if beyond {
+            format!("{held}+ lines selected")
+        } else {
+            format!("{} selected", count(held, "line"))
         }
     }
 
@@ -452,6 +708,21 @@ impl LogTable {
         self.settle(cx);
     }
 
+    fn reach(&mut self, by: isize, cx: &mut Context<Self>) {
+        let Some(ix) = self.selected.and_then(|id| self.position(id)) else {
+            return self.step(by, cx);
+        };
+        let mut next = ix as isize + by;
+        while let Some(row) = usize::try_from(next).ok().and_then(|ix| self.rows.get(ix)) {
+            if let LogRow::Line(line) = row {
+                let id = line.id;
+                self.keep_in_view(self.start + next as usize);
+                return self.extend(id, false, cx);
+            }
+            next += by;
+        }
+    }
+
     fn step(&mut self, by: isize, cx: &mut Context<Self>) {
         let last = self.rows.len() as isize - 1;
         let start = match self.selected.and_then(|id| self.position(id)) {
@@ -486,6 +757,7 @@ impl LogTable {
         self.stop_following(cx);
         self.deselect(cx);
         self.last = None;
+        self.scrolls = self.scrolls.wrapping_add(1);
         self.set_top(if latest { self.lowest() } else { 0. });
         cx.notify();
     }
@@ -497,6 +769,9 @@ impl LogTable {
     fn scrolled(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(window.line_height());
         let height = self.row_height();
+        if delta.y != px(0.) {
+            self.scrolls = self.scrolls.wrapping_add(1);
+        }
         self.set_top(self.top - f64::from(delta.y / height));
         self.left = (self.left - delta.x).max(px(0.));
         let ended = self.top >= self.lowest() - 0.05;
@@ -513,6 +788,7 @@ impl LogTable {
     }
 
     fn dragged(&mut self, part: f32, cx: &mut Context<Self>) {
+        self.scrolls = self.scrolls.wrapping_add(1);
         self.set_top(self.lowest() * f64::from(part));
         if part < 1. {
             self.stop_following(cx);
@@ -541,7 +817,7 @@ impl LogTable {
             LogRow::Line(line) => line.clone(),
         };
         let id = line.id;
-        let selected = self.selected == Some(id);
+        let selected = self.picked.holds(id);
         let (fill, hover) = if selected {
             (t.tint, t.tint)
         } else if self.bands[ix] {
@@ -611,9 +887,33 @@ impl LogTable {
                         .child(message.flex_1())
                 }
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    window.focus(&this.focus_handle, cx);
+                    let plain = !event.modifiers.shift && !event.modifiers.secondary(cx);
+                    this.dragging = plain.then_some((id, false));
+                }),
+            )
+            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
+                if event.pressed_button == Some(MouseButton::Left) {
+                    this.drag_to(id, cx);
+                } else {
+                    this.dragging = None;
+                }
+            }))
+            .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                 window.focus(&this.focus_handle, cx);
-                this.select(id, cx);
+                this.dragging = None;
+                let keys = event.modifiers();
+                let secondary = keys.secondary(cx);
+                if keys.shift {
+                    this.extend(id, secondary, cx);
+                } else if secondary {
+                    this.toggle(id, cx);
+                } else {
+                    this.select(id, cx);
+                }
             }))
             .into_any_element()
     }
@@ -663,6 +963,86 @@ impl LogTable {
         }
         StyledText::new(text).with_highlights(spans)
     }
+}
+
+impl LogTable {
+    pub fn selection_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let t = cx.theme().clone();
+        let text = match &self.copied {
+            Some(copied) => copied.clone(),
+            None if self.picked.is_many() => self.picked_text().into(),
+            None => return None,
+        };
+        let shortcut = if cfg!(target_os = "macos") {
+            "⌘C"
+        } else {
+            "Ctrl+C"
+        };
+        let bar = row()
+            .id("selection")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .flex_none()
+            .h(px(36.))
+            .w_full()
+            .px(EDGE)
+            .gap(px(12.))
+            .bg(t.chrome)
+            .border_t_1()
+            .border_color(t.line)
+            .text_size(px(12.5))
+            .child(div().font_weight(FontWeight::MEDIUM).child(text))
+            .child(div().flex_1())
+            .when(!self.picked.spans.is_empty(), |bar| {
+                bar.child(div().text_color(t.muted).child(shortcut))
+                    .child(
+                        Button::new("copy-picked", "Copy messages").on_click(cx.listener(
+                            |this, _, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                cx.emit(LogTableEvent::CopyRequested);
+                            },
+                        )),
+                    )
+                    .child(
+                        Button::new("clear-picked", "Clear")
+                            .quiet()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.focus_handle, cx);
+                                this.deselect(cx);
+                            })),
+                    )
+            });
+        Some(bar.into_any_element())
+    }
+}
+
+fn loader(height: Pixels, t: &Theme) -> impl IntoElement {
+    div()
+        .id("loading-earlier")
+        .role(Role::Status)
+        .aria_label("Loading earlier lines")
+        .relative()
+        .flex_none()
+        .h(height)
+        .w_full()
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_size(px(12.))
+        .text_color(t.muted)
+        .child("Loading earlier lines")
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .h(px(2.))
+                .w(relative(SWEEP_WIDTH))
+                .bg(t.accent)
+                .with_animation("sweep", Animation::new(SWEEP).repeat(), |bar, at| {
+                    bar.left(relative(at * (1. + SWEEP_WIDTH) - SWEEP_WIDTH))
+                }),
+        )
 }
 
 pub(super) fn clip(text: &str, most: usize) -> &str {
@@ -836,8 +1216,18 @@ impl Render for LogTable {
             .on_action(cx.listener(|this, _: &PageUp, _, cx| this.step(-this.page(), cx)))
             .on_action(cx.listener(|this, _: &SelectFirst, _, cx| this.jump(false, cx)))
             .on_action(cx.listener(|this, _: &SelectLast, _, cx| this.jump(true, cx)))
+            .on_action(cx.listener(|this, _: &ExtendNext, _, cx| this.reach(1, cx)))
+            .on_action(cx.listener(|this, _: &ExtendPrevious, _, cx| this.reach(-1, cx)))
+            .on_action(cx.listener(|this, _: &SelectAll, _, cx| this.pick_all(cx)))
+            .on_action(cx.listener(|this, _: &CopySelected, _, cx| {
+                if this.picked.spans.is_empty() {
+                    cx.propagate();
+                } else {
+                    cx.emit(LogTableEvent::CopyRequested);
+                }
+            }))
             .on_action(cx.listener(|this, _: &Deselect, _, cx| {
-                if this.selected.is_some() {
+                if this.selected.is_some() || !this.picked.spans.is_empty() {
                     this.deselect(cx);
                 } else {
                     cx.propagate();
@@ -879,6 +1269,9 @@ impl Render for LogTable {
                         ),
                 )
             })
+            .when(self.is_loading_earlier(), |view| {
+                view.child(loader(height, &t))
+            })
             .child(
                 div()
                     .relative()
@@ -896,15 +1289,22 @@ impl Render for LogTable {
                         })
                     })
                     .children(drawn_rows)
-                    .child(Scrollbar::counted("scrollbar", at, shown).on_drag({
-                        let this = cx.entity();
-                        move |part, _, cx| this.update(cx, |this, cx| this.dragged(part, cx))
-                    })),
+                    .child(
+                        Scrollbar::counted("scrollbar", at, shown)
+                            .moved_by(f64::from(self.scrolls))
+                            .on_drag({
+                                let this = cx.entity();
+                                move |part, _, cx| {
+                                    this.update(cx, |this, cx| this.dragged(part, cx))
+                                }
+                            }),
+                    ),
             )
             .when(scrolls, |view| {
                 view.child(
                     div().relative().flex_none().h(Scrollbar::WIDTH).child(
                         Scrollbar::counted("scrollbar-x", left / over, self.width / content)
+                            .moved_by(f64::from(f32::from(left)))
                             .horizontal()
                             .on_drag({
                                 let this = cx.entity();
@@ -1003,6 +1403,29 @@ impl gpui::RenderOnce for NoMatches {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_can_be_picked_in_ranges_and_one_at_a_time() {
+        let mut picked = Selection::default();
+        picked.one(5);
+        assert!(!picked.is_many() && picked.only() == Some(5));
+        picked.range(5, 9, false);
+        assert!(picked.is_many());
+        assert!(picked.holds(5) && picked.holds(9) && !picked.holds(10));
+        picked.range(5, 2, false);
+        assert!(picked.holds(2) && !picked.holds(9));
+        picked.toggle(3);
+        assert!(!picked.holds(3) && picked.holds(4));
+        picked.toggle(3);
+        assert!(picked.holds(3));
+        picked.toggle(20);
+        assert!(picked.holds(20) && picked.holds(4));
+        picked.toggle(20);
+        assert!(!picked.holds(20));
+        picked.one(7);
+        picked.toggle(7);
+        assert!(picked.spans.is_empty());
+    }
 
     #[test]
     fn columns_stay_within_their_limits() {

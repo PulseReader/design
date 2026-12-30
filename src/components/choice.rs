@@ -39,6 +39,7 @@ pub struct Checkbox {
     label: Option<SharedString>,
     note: Option<SharedString>,
     aria_label: Option<SharedString>,
+    disabled: bool,
     on_change: Option<Handler<bool>>,
 }
 
@@ -50,6 +51,7 @@ impl Checkbox {
             label: None,
             note: None,
             aria_label: None,
+            disabled: false,
             on_change: None,
         }
     }
@@ -66,6 +68,11 @@ impl Checkbox {
 
     pub fn aria_label(mut self, label: impl Into<SharedString>) -> Self {
         self.aria_label = Some(label.into());
+        self
+    }
+
+    pub fn disabled(mut self, disabled: bool) -> Self {
+        self.disabled = disabled;
         self
     }
 
@@ -128,13 +135,19 @@ impl RenderOnce for Checkbox {
                         .children(self.note.map(|text| note(text, cx).text_size(px(13.)))),
                 )
             })
-            .when_some(self.on_change, |this, on_change| {
-                this.keyboard_focus(t)
-                    .cursor_pointer()
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        on_change(&next, window, cx)
-                    })
+            .map(|this| match self.on_change {
+                _ if self.disabled => this
+                    .opacity(0.45)
+                    .on_click(|_, _, cx| cx.stop_propagation()),
+                Some(on_change) => {
+                    this.keyboard_focus(t)
+                        .cursor_pointer()
+                        .on_click(move |_, window, cx| {
+                            cx.stop_propagation();
+                            on_change(&next, window, cx)
+                        })
+                }
+                None => this,
             })
     }
 }

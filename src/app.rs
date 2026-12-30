@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use gpui::{
     App, KeyBinding, Menu, MenuItem, OsAction, SystemMenuType, Window, WindowAppearance, actions,
 };
@@ -30,6 +32,25 @@ macro_rules! command {
             concat!("ctrl-", $key)
         }
     };
+}
+
+pub fn load_fonts(cx: &App) {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/fonts");
+    let fonts: Vec<Cow<'static, [u8]>> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "ttf" || ext == "otf")
+        })
+        .filter_map(|path| std::fs::read(path).ok())
+        .map(Cow::Owned)
+        .collect();
+    if let Err(error) = cx.text_system().add_fonts(fonts) {
+        eprintln!("Couldn't load the fonts in {folder}: {error}");
+    }
 }
 
 pub fn install(cx: &mut App) {

@@ -54,6 +54,7 @@ pub struct SearchBar {
     input: Entity<TextInput>,
     options: SearchOptions,
     matches: MatchCount,
+    filters_only: bool,
     history: QueryHistory,
     menu_open: bool,
     closed_by: ClosedBy,
@@ -88,6 +89,7 @@ impl SearchBar {
             input,
             options: SearchOptions::default(),
             matches: MatchCount::None,
+            filters_only: false,
             history: QueryHistory::default(),
             menu_open: false,
             closed_by: ClosedBy::default(),
@@ -123,6 +125,13 @@ impl SearchBar {
     pub fn set_matches(&mut self, matches: MatchCount, cx: &mut Context<Self>) {
         if self.matches != matches {
             self.matches = matches;
+            cx.notify();
+        }
+    }
+
+    pub fn set_filters_only(&mut self, filters_only: bool, cx: &mut Context<Self>) {
+        if self.filters_only != filters_only {
+            self.filters_only = filters_only;
             cx.notify();
         }
     }
@@ -387,6 +396,7 @@ impl Render for SearchBar {
                     .child(
                         Checkbox::new("only", self.options.only_matches)
                             .label("Only matches")
+                            .disabled(self.filters_only || self.options.text.trim().is_empty())
                             .on_change(cx.listener(|this, on: &bool, _, cx| {
                                 this.options.only_matches = *on;
                                 this.changed(cx);
