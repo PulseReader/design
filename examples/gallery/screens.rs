@@ -949,6 +949,23 @@ impl Render for States {
                     ))
                     .child(pair(
                         case(
+                            "Some lines don’t fit the format",
+                            boxed()
+                                .child(log(
+                                    &[
+                                        ("14:10:42", Some(40), "payment gateway timed out", "order=88450", false),
+                                        ("14:10:42", None, "at Gateway.charge (gateway.js:118)", "", false),
+                                        ("14:10:42", None, "at Checkout.submit (checkout.js:64)", "", false),
+                                    ],
+                                    cx,
+                                ))
+                                .child(
+                                    Footnote::new("2 lines aren’t JSON. They’re kept as plain text with the line above.")
+                                        .child(Button::new("unfit", "Show these lines").on_click(noop))
+                                        .child(Button::new("format", "Change format").link().on_click(go(Screen::Settings))),
+                                ),
+                        ),
+                        case(
                             "The server’s identity has changed",
                             Message::new(
                                 "Not connected: prod-web-02 has a different key",
@@ -958,7 +975,6 @@ impl Render for States {
                             .action(Button::new("compare", "Compare keys").primary().size(ButtonSize::Medium).on_click(noop))
                             .action(Button::new("close", "Close").size(ButtonSize::Medium).on_click(noop)),
                         ),
-                        div().flex_1().min_w_0(),
                     ))
                     .child(pair(
                         case(
