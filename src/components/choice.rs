@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    AnimationExt, App, ElementId, FontWeight, IntoElement, RenderOnce, Role, SharedString, Toggled,
-    Window, div, prelude::*, px, transparent_black,
+    AnimationExt, App, ElementId, FontWeight, IntoElement, Pixels, RenderOnce, Role, SharedString,
+    Toggled, Window, div, prelude::*, px, transparent_black,
 };
 
 use super::{Handler, Icon, IconName, KeyboardFocus, column, ease, note, row};
@@ -160,6 +160,7 @@ pub struct Radio {
     note: Option<SharedString>,
     boxed: bool,
     strong: bool,
+    aside: Option<Pixels>,
     on_select: Option<Handler<()>>,
 }
 
@@ -172,6 +173,7 @@ impl Radio {
             note: None,
             boxed: false,
             strong: false,
+            aside: None,
             on_select: None,
         }
     }
@@ -188,6 +190,11 @@ impl Radio {
 
     pub fn strong(mut self) -> Self {
         self.strong = true;
+        self
+    }
+
+    pub fn aside(mut self, label_width: Pixels) -> Self {
+        self.aside = Some(label_width);
         self
     }
 
@@ -237,20 +244,102 @@ impl RenderOnce for Radio {
                             .child(div().size(size).rounded_full().bg(accent))
                     }),
             )
-            .child(
-                column()
-                    .min_w_0()
-                    .child(
-                        div()
-                            .when(self.strong, |this| this.font_weight(FontWeight::MEDIUM))
-                            .child(self.label),
-                    )
-                    .children(self.note.map(|text| note(text, cx).text_size(px(13.)))),
-            )
+            .child({
+                let label = div()
+                    .when(self.strong, |this| this.font_weight(FontWeight::MEDIUM))
+                    .child(self.label);
+                let explained = self.note.map(|text| note(text, cx).text_size(px(13.)));
+                match self.aside {
+                    Some(width) => div()
+                        .flex()
+                        .flex_1()
+                        .min_w_0()
+                        .items_start()
+                        .child(label.flex_none().w(width))
+                        .children(explained.map(|this| this.flex_1().min_w_0().mt(px(1.)))),
+                    None => column().min_w_0().child(label).children(explained),
+                }
+            })
             .when_some(self.on_select, |this, on_select| {
                 this.keyboard_focus(t)
                     .cursor_pointer()
                     .on_click(move |_, window, cx| on_select(&(), window, cx))
             })
+    }
+}
+
+#[derive(IntoElement)]
+pub struct Segments {
+    id: ElementId,
+    label: SharedString,
+    options: Vec<SharedString>,
+    selected: usize,
+    on_select: Option<Handler<usize>>,
+}
+
+impl Segments {
+    pub fn new<T: Into<SharedString>>(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        options: impl IntoIterator<Item = T>,
+        selected: usize,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            options: options.into_iter().map(Into::into).collect(),
+            selected,
+            on_select: None,
+        }
+    }
+
+    pub fn on_select(mut self, f: impl Fn(&usize, &mut Window, &mut App) + 'static) -> Self {
+        self.on_select = Some(Rc::new(f));
+        self
+    }
+}
+
+impl RenderOnce for Segments {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = cx.theme().clone();
+        let (selected, on_select) = (self.selected, self.on_select);
+        let choices = self.options.into_iter().enumerate().map(|(ix, name)| {
+            let on = ix == selected;
+            let tint = t.tint;
+            let hover = if on { t.tint } else { t.tint.opacity(0.5) };
+            div()
+                .id(ix)
+                .role(Role::RadioButton)
+                .aria_label(name.clone())
+                .aria_toggled(if on { Toggled::True } else { Toggled::False })
+                .keyboard_focus(&t)
+                .px(px(12.))
+                .py(px(5.))
+                .rounded(px(4.))
+                .whitespace_nowrap()
+                .cursor_pointer()
+                .when(on, |this| this.bg(tint))
+                .hover(move |style| style.bg(hover))
+                .child(name)
+                .when_some(on_select.clone(), |this, on_select| {
+                    this.on_click(move |_, window, cx| {
+                        cx.stop_propagation();
+                        on_select(&ix, window, cx)
+                    })
+                })
+        });
+        div().flex().child(
+            row()
+                .id(self.id)
+                .role(Role::RadioGroup)
+                .aria_label(self.label)
+                .gap(px(2.))
+                .p(px(2.))
+                .border_1()
+                .border_color(t.line)
+                .rounded(px(6.))
+                .font_weight(FontWeight::MEDIUM)
+                .children(choices),
+        )
     }
 }

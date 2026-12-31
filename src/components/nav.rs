@@ -72,7 +72,7 @@ impl RenderOnce for NavItem {
                         this.text_color(t.accent)
                             .child(Icon::new(IconName::Plus).size(px(12.)))
                     })
-                    .child(self.name),
+                    .child(div().flex_1().min_w_0().child(self.name)),
             )
             .children(self.note.map(|text| note(text, cx).text_size(px(13.))))
             .when_some(self.on_select, |this, on_select| {

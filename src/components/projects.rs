@@ -201,6 +201,7 @@ pub struct SourceHeading {
     open: bool,
     logs: usize,
     remote: bool,
+    cloud: bool,
     held: bool,
     selected: Check,
     on_event: Option<Handler<SourceEvent>>,
@@ -221,6 +222,7 @@ impl SourceHeading {
             open: true,
             logs: 0,
             remote: false,
+            cloud: false,
             held: false,
             selected: Check::Off,
             on_event: None,
@@ -239,6 +241,11 @@ impl SourceHeading {
 
     pub fn remote(mut self, remote: bool) -> Self {
         self.remote = remote;
+        self
+    }
+
+    pub fn cloud(mut self, cloud: bool) -> Self {
+        self.cloud = cloud;
         self
     }
 
@@ -313,7 +320,9 @@ impl RenderOnce for SourceHeading {
                             .child(fold_chevron(open, px(14.))),
                     )
                     .child(
-                        Icon::new(if self.remote {
+                        Icon::new(if self.cloud {
+                            IconName::Cloud
+                        } else if self.remote {
                             IconName::Server
                         } else {
                             IconName::Computer

@@ -1,3 +1,4 @@
+mod address;
 mod button;
 mod choice;
 mod color_picker;
@@ -5,6 +6,7 @@ mod detail_panel;
 mod dialog;
 mod feedback;
 mod file_sets;
+mod folders;
 mod format;
 mod frame;
 mod icon;
@@ -30,6 +32,7 @@ mod time_range;
 mod timeline;
 mod zone_switch;
 
+pub use address::*;
 pub use button::*;
 pub use choice::*;
 pub use color_picker::*;
@@ -37,6 +40,7 @@ pub use detail_panel::*;
 pub use dialog::*;
 pub use feedback::*;
 pub use file_sets::*;
+pub use folders::*;
 pub use format::*;
 pub use frame::*;
 pub use icon::*;
