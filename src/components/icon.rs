@@ -24,6 +24,8 @@ pub enum IconName {
     Help,
     Computer,
     Server,
+    Cloud,
+    Folder,
 }
 
 impl IconName {
@@ -74,6 +76,12 @@ impl IconName {
             ),
             Self::Server => icon!(
                 r#"<g transform="scale(.8)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3.5h14v5.5H3zM3 11h14v5.5H3zM6 6.25h.01M6 13.75h.01M10 6.25h4M10 13.75h4"/></g>"#
+            ),
+            Self::Cloud => icon!(
+                r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4.6 12.5h6.9a3 3 0 0 0 .5-5.96A4 4 0 0 0 4.3 6.4a3.1 3.1 0 0 0 .3 6.1z"/></g>"#
+            ),
+            Self::Folder => icon!(
+                r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 12.5v-9h4.3l1.6 2h7.1v7z"/></g>"#
             ),
             Self::Trash => icon!(
                 r#"<g stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h12M6 4V2h4v2M3.5 4l.7 10h7.6l.7-10M6.6 7v4.2M9.4 7v4.2"/></g>"#

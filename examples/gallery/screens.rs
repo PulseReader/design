@@ -961,6 +961,7 @@ impl Render for States {
                                 ))
                                 .child(
                                     Footnote::new("2 lines aren’t JSON. They’re kept as plain text with the line above.")
+                                        .child(Button::new("unfit", "Show these lines").on_click(noop))
                                         .child(Button::new("format", "Change format").link().on_click(go(Screen::Settings))),
                                 ),
                         ),
